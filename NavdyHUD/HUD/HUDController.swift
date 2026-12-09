@@ -59,6 +59,14 @@ final class HUDController: ObservableObject {
 
     func note(_ s: String) { log(s) }
 
+    /// Shows a notification card (generic glance) on the HUD. Silently skipped when not connected.
+    func showGlance(provider: String, title: String, subtitle: String?, message: String) {
+        guard isConnected else { return }
+        let glance = GlanceEvent.generic(provider: provider, id: UUID().uuidString, title: title, subtitle: subtitle,
+                                         message: message, postTime: Int64(Date().timeIntervalSince1970 * 1000))
+        send(.glanceEvent, glance)
+    }
+
     func stopNavigation() {
         send(.navigationSessionRequest, NavigationSessionRequest(newState: .stopped))
         log("→ 停止導航")

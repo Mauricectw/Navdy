@@ -39,8 +39,8 @@ App 找目的地的方式（可在右上角齒輪切換）：
 
 | 路徑 | 內容 |
 |---|---|
-| `NavdyHUD/` | App（SwiftUI）：`HUD/HUDLink.swift` 藍牙連線、`HUD/HUDController.swift` 握手與訊息、`Search/` 目的地搜尋 |
-| `Packages/NavdyWire/` | `NavdyWire` 協定層、`NavdyPlaces` Google 連結解析與 Places API 格式（純 Foundation，可在 Linux 跑測試） |
+| `NavdyHUD/` | App（SwiftUI）：`HUD/HUDLink.swift` 藍牙連線、`HUD/HUDController.swift` 握手與訊息、`Search/` 目的地搜尋、`SpeedCam/` 測速照相提醒 |
+| `Packages/NavdyWire/` | `NavdyWire` 協定層、`NavdyPlaces` Google 連結解析與 Places API 格式、`NavdySpeedCams` 測速點解析與提醒邏輯（純 Foundation，可在 Linux 跑測試） |
 | `Proto/navdy.proto` | 完整協定（204 個型別），由韌體自動還原 |
 | `Tools/wire2proto.py` | 從韌體的 Wire 類別重新產生 `navdy.proto` |
 | `Tools/gen_vectors.py` | 用官方 protobuf 產生測試向量 |
@@ -103,6 +103,33 @@ App 只向 Google 要座標與地址兩個欄位（Essentials 等級），刻意
 - Google 搜尋出錯：畫面會直接說明原因（金鑰無效、未啟用 Places API (New)、未綁計費、Bundle ID 限制不符）。
 - 貼上連結後位置不準：連結若只有地名沒有座標，會再搜尋一次地名；紀錄裡有「短網址展開」的結果，可以貼回來檢查。
 
+
+## 五、固定桿測速照相提醒（v0.2）
+
+用 iPhone 的 GPS 判斷前方的固定式測速照相，在 HUD 跳出提醒卡片（標題「測速照相 限速 60」、副標「前方 500 公尺」、內容是設置地點），也可以用手機語音唸出來（會經由車上藍牙音響）。
+
+**第一次設定**
+
+1. iPhone 用 Safari 開啟政府資料開放平臺「測速執法設置點」（data.gov.tw 資料集 7320，警政署），下載 CSV 或 JSON，存到「檔案」。
+2. App 右上角齒輪 →「測速照相資料」→「從『檔案』匯入 CSV / JSON」，出現「✅ 已載入 N 處」即可。
+   - 也可以把下載連結貼到「資料網址」，之後按「從網址更新」就能取得最新資料。
+   - 各縣市、國道的測速點資料也可以匯入，只要有經緯度欄位（中英文欄名都認得）。
+3. 允許定位權限（「使用 App 期間」即可）。按「測試提醒」確認 HUD 有出現卡片、手機有聲音。
+
+**提醒規則**
+
+| 規則 | 說明 |
+|---|---|
+| 提醒距離 | 預設依車速：每 km/h 10 公尺，介於 300 公尺～1 公里（50 km/h 約 500 公尺、100 km/h 約 1 公里）；設定裡可改固定距離 |
+| 只提醒前方 | 測速點要在行進方向 ±40° 內，車速低於 15 km/h（停車、塞車）不提醒 |
+| 單向取締 | 資料的「拍攝方向」若是單向（如「北向南」「南下」），只在該方向提醒，對向車道不會誤報；雙向或看不懂的方向一律提醒 |
+| 次數 | 每個測速點每次經過提醒一次；接近到 200 公尺內仍高於速限，會再提醒「超速！」一次。離開 1.5 公里後重新啟用 |
+
+行車時 App 在背景持續定位（狀態列會出現藍色定位圖示），比較耗電，建議接車充。HUD 沒連線時仍會有手機語音提醒。
+
+協定上用的是 HUD 韌體原本就支援的「通用 Glance 通知」（`GlanceEvent`、`GLANCE_TYPE_GENERIC`，見 `com/navdy/hud/app/framework/glance/GlanceHandler.java`），不需要改 HUD 韌體。
+
+> 測速點資料以警政署公告為準，可能有新增、移除或座標誤差；提醒只是輔助，請依路旁標誌行駛。
 ## 尚未實作／已知限制
 
 - **`com.navdy.hud.proxy.v1` 網路代理**：HUD 透過手機上網（即時路況、線上搜尋）的功能還沒做。

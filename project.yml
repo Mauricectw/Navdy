@@ -11,7 +11,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   NavdyHUD:
@@ -23,6 +23,8 @@ targets:
         product: NavdyWire
       - package: NavdyWire
         product: NavdyPlaces
+      - package: NavdyWire
+        product: NavdySpeedCams
     scheme: {}
     info:
       path: NavdyHUD/Info.plist
@@ -38,8 +40,10 @@ targets:
         UISupportedExternalAccessoryProtocols:
           - com.navdy.hud.api.v1
           - com.navdy.hud.proxy.v1
-        UIBackgroundModes: [external-accessory]
-        NSLocationWhenInUseUsageDescription: 用來優先搜尋你附近的目的地。
+        # location: speed-camera alerts keep running while driving; audio: spoken alerts from background
+        UIBackgroundModes: [external-accessory, location, audio]
+        NSLocationWhenInUseUsageDescription: 用來優先搜尋你附近的目的地，以及在接近測速照相時提醒你。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 行車時在背景持續定位，接近測速照相時提醒你。
         NSBluetoothAlwaysUsageDescription: 用來連接 Navdy HUD。
     settings:
       base:

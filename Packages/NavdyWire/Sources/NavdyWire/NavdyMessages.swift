@@ -18,6 +18,7 @@ public enum MessageType: Int32 {
     case getNavigationSessionState = 55
     case navigationRouteStatus = 88
     case navigationRouteCancelRequest = 89
+    case glanceEvent = 107
 
     public var payloadField: Int { Int(rawValue) + 100 }
 }
@@ -298,6 +299,65 @@ public struct NavigationRouteStatus: ProtoDecodable {
             default: break
             }
         }
+    }
+}
+
+// MARK: - Glances (HUD notifications)
+
+/// navdy.GlancesPkg.KeyValue
+public struct GlanceKeyValue: ProtoEncodable, Equatable {
+    public var key: String
+    public var value: String
+    public init(_ key: String, _ value: String) { self.key = key; self.value = value }
+    public func encode(to w: inout ProtoWriter) {
+        w.string(1, key)
+        w.string(2, value)
+    }
+}
+
+/// navdy.GlancesPkg.GlanceEvent — shows a notification card on the HUD.
+///
+/// For `.generic` the firmware (GlanceHandler / GlanceHelper) reads:
+///   GENERIC_TITLE   : first line = title, second line (after "\n") = subtitle
+///   GENERIC_MESSAGE : body text, must not be empty or the glance is dropped
+/// `id` and `provider` must be non-empty; an unknown provider maps to GlanceApp.GENERIC.
+public struct GlanceEvent: ProtoEncodable {
+    public enum GlanceType: Int32 {
+        case calendar = 0, email = 1, message = 2, social = 3, generic = 4, fuel = 5
+    }
+    public static let genericTitle = "GENERIC_TITLE"
+    public static let genericMessage = "GENERIC_MESSAGE"
+    public static let genericMainIcon = "GENERIC_MAIN_ICON"
+    public static let genericSideIcon = "GENERIC_SIDE_ICON"
+
+    public var glanceType: GlanceType
+    public var provider: String
+    public var id: String
+    public var postTime: Int64?
+    public var glanceData: [GlanceKeyValue]
+    public var language: String?
+
+    public init(glanceType: GlanceType, provider: String, id: String, postTime: Int64? = nil,
+                glanceData: [GlanceKeyValue], language: String? = nil) {
+        self.glanceType = glanceType; self.provider = provider; self.id = id
+        self.postTime = postTime; self.glanceData = glanceData; self.language = language
+    }
+
+    /// A generic glance: `title` and optional `subtitle` on top, `message` as the body.
+    public static func generic(provider: String, id: String, title: String, subtitle: String? = nil,
+                               message: String, postTime: Int64? = nil) -> GlanceEvent {
+        let t = subtitle.map { "\(title)\n\($0)" } ?? title
+        return GlanceEvent(glanceType: .generic, provider: provider, id: id, postTime: postTime,
+                           glanceData: [GlanceKeyValue(genericTitle, t), GlanceKeyValue(genericMessage, message)])
+    }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, glanceType.rawValue)
+        w.string(2, provider)
+        w.string(3, id)
+        if let postTime { w.int64(4, postTime) }
+        for kv in glanceData { w.message(5, kv) }
+        w.string(7, language)
     }
 }
 

@@ -1,3 +1,4 @@
+import CoreLocation
 import NavdyWire
 import SwiftUI
 import UIKit
@@ -5,6 +6,7 @@ import UIKit
 struct ContentView: View {
     @EnvironmentObject private var hud: HUDController
     @EnvironmentObject private var search: PlaceSearch
+    @EnvironmentObject private var speedCams: SpeedCamMonitor
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSettings = false
@@ -14,6 +16,7 @@ struct ContentView: View {
             List {
                 connectionSection
                 navigationSection
+                speedCamSection
                 searchSection
                 logSection
             }
@@ -23,7 +26,9 @@ struct ContentView: View {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
             }
-            .sheet(isPresented: $showSettings) { SettingsView().environmentObject(search) }
+            .sheet(isPresented: $showSettings) {
+                SettingsView().environmentObject(search).environmentObject(speedCams)
+            }
         }
     }
 
@@ -69,6 +74,37 @@ struct ContentView: View {
                 }
                 if let s = hud.sessionState { LabeledContent("狀態", value: TurnText.state(s)) }
                 Button("停止導航", role: .destructive) { hud.stopNavigation() }
+            }
+        }
+    }
+
+    // MARK: Speed cameras
+
+    private var speedCamSection: some View {
+        Section("測速照相提醒") {
+            if speedCams.cameraCount == 0 {
+                Button("尚未載入測速照相資料，到設定匯入") { showSettings = true }
+            } else if !speedCams.enabled {
+                Label("已關閉（\(speedCams.cameraCount) 處）", systemImage: "camera.metering.none")
+                    .foregroundStyle(.secondary)
+            } else if speedCams.authorization == .denied || speedCams.authorization == .restricted {
+                Label("需要定位權限：設定 → 隱私權 → 定位服務 → Navdy HUD", systemImage: "location.slash")
+                    .foregroundStyle(.red)
+            } else {
+                Label(speedCams.running ? "監控中（\(speedCams.cameraCount) 處）" : "等待定位權限…",
+                      systemImage: "camera.metering.center.weighted")
+                    .foregroundStyle(speedCams.running ? Color.green : Color.secondary)
+                if let v = speedCams.currentSpeedKmh {
+                    LabeledContent("GPS 車速", value: "\(Int(v.rounded())) km/h")
+                }
+            }
+            if let a = speedCams.lastAlert {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a).font(.footnote)
+                    if let t = speedCams.lastAlertTime {
+                        Text(t, style: .relative).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }

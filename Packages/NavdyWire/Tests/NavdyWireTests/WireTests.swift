@@ -43,6 +43,15 @@ final class EncodeTests: XCTestCase {
         XCTAssertEqual(NavdyEvent.encode(.navigationSessionRequest, req).hex, Vectors.stopSessionEvent.hex)
     }
 
+    /// Expected bytes from Google's protobuf runtime (navdy.proto, NavdyEvent type 107 / field 207).
+    func testGenericGlance() {
+        let g = GlanceEvent.generic(provider: "tw.navdy.community.speedcam", id: "cam-1",
+                                    title: "測速照相 限速 60", subtitle: "前方 500 公尺",
+                                    message: "中山路1段560號前北上", postTime: 1793040000000)
+        let expected = Data(hexString: "106bfa0c99010804121b74772e6e617664792e636f6d6d756e6974792e737065656463616d1a0563616d2d312080c88ccc97342a390a0d47454e455249435f5449544c451228e6b8ace9809fe785a7e79bb820e99990e9809f2036300ae5898de696b92035303020e585ace5b0ba2a2f0a0f47454e455249435f4d455353414745121ce4b8ade5b1b1e8b7af31e6aeb5353630e8999fe5898de58c97e4b88a")
+        XCTAssertEqual(NavdyEvent.encode(.glanceEvent, g).hex, expected.hex)
+    }
+
     func testNegativeInt32IsTenBytes() {
         var w = ProtoWriter()
         w.int32(1, -1)

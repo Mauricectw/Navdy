@@ -1,0 +1,239 @@
+import AVFoundation
+import Combine
+import CoreLocation
+import Foundation
+import NavdySpeedCams
+
+/// Fixed speed-camera warnings (固定桿測速照相提醒).
+///
+/// The iPhone's GPS drives the alerts (the HUD does not stream its position to the phone); each alert is
+/// sent to the HUD as a generic glance (notification card) and, optionally, spoken through the phone /
+/// car audio. Camera locations come from 警政署「測速執法設置點」open data, imported once from a file or URL
+/// and kept in Application Support.
+///
+/// Background: location updates keep the app running while driving (UIBackgroundModes `location`,
+/// started in the foreground so "while using" permission is enough; iOS shows the blue location pill).
+final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
+    static let glanceProvider = "tw.navdy.community.speedcam"
+    /// Pre-filled in Settings; any URL that returns the dataset as CSV or JSON works.
+    static let defaultSourceURL = ""
+
+    @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Keys.enabled); applyRunningState() } }
+    @Published var voiceEnabled: Bool { didSet { defaults.set(voiceEnabled, forKey: Keys.voice) } }
+    @Published var hudEnabled: Bool { didSet { defaults.set(hudEnabled, forKey: Keys.hud) } }
+    /// 0 = automatic (10 m per km/h, 300–1000 m), otherwise a fixed distance in metres.
+    @Published var warnDistance: Int { didSet { defaults.set(warnDistance, forKey: Keys.distance); configureAlerter() } }
+    @Published var sourceURL: String { didSet { defaults.set(sourceURL, forKey: Keys.url) } }
+
+    @Published private(set) var cameraCount = 0
+    @Published private(set) var dataDate: Date?
+    @Published private(set) var dataSource: String?
+    @Published private(set) var running = false
+    @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
+    @Published private(set) var lastAlert: String?
+    @Published private(set) var lastAlertTime: Date?
+    @Published private(set) var currentSpeedKmh: Double?
+    @Published private(set) var busy = false
+    @Published private(set) var importMessage: String?
+
+    private let hud: HUDController
+    private let defaults = UserDefaults.standard
+    private let location = CLLocationManager()
+    private let alerter = SpeedCamAlerter()
+    private let speech = AVSpeechSynthesizer()
+
+    private enum Keys {
+        static let enabled = "speedcam.enabled"
+        static let voice = "speedcam.voice"
+        static let hud = "speedcam.hud"
+        static let distance = "speedcam.distance"
+        static let url = "speedcam.url"
+        static let date = "speedcam.date"
+        static let source = "speedcam.source"
+    }
+
+    init(hud: HUDController) {
+        self.hud = hud
+        enabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
+        voiceEnabled = defaults.object(forKey: Keys.voice) as? Bool ?? true
+        hudEnabled = defaults.object(forKey: Keys.hud) as? Bool ?? true
+        warnDistance = defaults.object(forKey: Keys.distance) as? Int ?? 0
+        sourceURL = defaults.string(forKey: Keys.url) ?? Self.defaultSourceURL
+        dataDate = defaults.object(forKey: Keys.date) as? Date
+        dataSource = defaults.string(forKey: Keys.source)
+        super.init()
+
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        location.activityType = .automotiveNavigation
+        location.distanceFilter = 10
+        location.pausesLocationUpdatesAutomatically = false
+        authorization = location.authorizationStatus
+        speech.delegate = self
+
+        loadStoredCameras()
+        configureAlerter()
+        applyRunningState()
+    }
+
+    // MARK: - Data
+
+    private static var storeURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("speedcams.json")
+    }
+
+    private func loadStoredCameras() {
+        guard let data = try? Data(contentsOf: Self.storeURL),
+              let cams = try? JSONDecoder().decode([SpeedCamera].self, from: data) else { return }
+        alerter.load(cams)
+        cameraCount = cams.count
+    }
+
+    /// Import a CSV/JSON file picked in the Files app.
+    func importFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            try install(data, source: url.lastPathComponent)
+        } catch {
+            importMessage = "❌ 匯入失敗：\(Self.describe(error))"
+        }
+    }
+
+    /// Download the dataset from `sourceURL`.
+    func downloadFromURL() async {
+        let text = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: text), url.scheme?.hasPrefix("http") == true else {
+            await MainActor.run { importMessage = "❌ 網址格式不正確" }
+            return
+        }
+        await MainActor.run { busy = true; importMessage = nil }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw NSError(domain: "HTTP", code: http.statusCode,
+                              userInfo: [NSLocalizedDescriptionKey: "伺服器回應 HTTP \(http.statusCode)"])
+            }
+            try await MainActor.run { try install(data, source: url.host ?? text) }
+        } catch {
+            await MainActor.run { importMessage = "❌ 下載失敗：\(Self.describe(error))" }
+        }
+        await MainActor.run { busy = false }
+    }
+
+    private func install(_ data: Data, source: String) throws {
+        let cams = try SpeedCameraParser.parse(data)
+        try JSONEncoder().encode(cams).write(to: Self.storeURL, options: .atomic)
+        alerter.load(cams)
+        cameraCount = cams.count
+        dataDate = Date()
+        dataSource = source
+        defaults.set(dataDate, forKey: Keys.date)
+        defaults.set(source, forKey: Keys.source)
+        let oneWay = cams.filter { $0.enforcedHeading != nil }.count
+        let withLimit = cams.filter { $0.speedLimit != nil }.count
+        importMessage = "✅ 已載入 \(cams.count) 處（單向 \(oneWay)、有速限 \(withLimit)）"
+        hud.note("測速照相資料：\(cams.count) 處，來源 \(source)")
+        applyRunningState()
+    }
+
+    private static func describe(_ error: Error) -> String {
+        if let e = error as? SpeedCameraParser.ParseError { return e.description }
+        return error.localizedDescription
+    }
+
+    // MARK: - Location
+
+    private func configureAlerter() {
+        alerter.fixedWarnDistance = warnDistance > 0 ? Double(warnDistance) : nil
+    }
+
+    func requestPermission() {
+        location.requestWhenInUseAuthorization()
+    }
+
+    private func applyRunningState() {
+        let want = enabled && cameraCount > 0
+        let allowed = authorization == .authorizedWhenInUse || authorization == .authorizedAlways
+        if want && authorization == .notDetermined {
+            location.requestWhenInUseAuthorization()
+            return
+        }
+        if want && allowed {
+            if !running {
+                location.allowsBackgroundLocationUpdates = true
+                location.showsBackgroundLocationIndicator = true
+                location.startUpdatingLocation()
+                running = true
+                hud.note("測速照相提醒：開始定位")
+            }
+        } else if running {
+            location.stopUpdatingLocation()
+            location.allowsBackgroundLocationUpdates = false
+            running = false
+            currentSpeedKmh = nil
+            alerter.reset()
+            hud.note("測速照相提醒：停止定位")
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        authorization = manager.authorizationStatus
+        applyRunningState()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        for loc in locations where loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 {
+            // Ignore stale fixes delivered after a pause.
+            guard abs(loc.timestamp.timeIntervalSinceNow) < 10 else { continue }
+            let fix = LocationFix(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
+                                  speed: loc.speed, course: loc.course, timestamp: loc.timestamp)
+            currentSpeedKmh = loc.speed >= 0 ? fix.speedKmh : nil
+            if let alert = alerter.update(fix) { deliver(alert) }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if (error as? CLError)?.code == .locationUnknown { return }
+        hud.note("定位錯誤：\(error.localizedDescription)")
+    }
+
+    // MARK: - Alerts
+
+    private func deliver(_ alert: SpeedCamAlert) {
+        let title = SpeedCamText.title(alert)
+        let subtitle = SpeedCamText.subtitle(alert)
+        let message = SpeedCamText.message(alert)
+        lastAlert = "\(title)　\(subtitle)\n\(message)"
+        lastAlertTime = Date()
+        hud.note("📷 \(title) \(subtitle)：\(message)")
+        if hudEnabled { hud.showGlance(provider: Self.glanceProvider, title: title, subtitle: subtitle, message: message) }
+        if voiceEnabled { speak(SpeedCamText.spoken(alert)) }
+    }
+
+    /// Sends a sample alert to check the HUD card and the voice.
+    func test() {
+        let cam = SpeedCamera(latitude: 24.15, longitude: 120.65, region: "西屯區", address: "台灣大道三段（測試）",
+                              direction: "東向西", speedLimit: 60)
+        deliver(SpeedCamAlert(kind: .approaching, camera: cam, distance: 500, speedKmh: 55))
+    }
+
+    private func speak(_ text: String) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt,
+                                 options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-TW")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.05
+        speech.speak(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        guard !synthesizer.isSpeaking else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
