@@ -33,32 +33,65 @@ public struct SpeedCamera: Codable, Equatable, Identifiable {
     }
 
     /// Travel heading named by a 拍攝方向 text, or nil if it is two-way / not a compass direction.
-    ///   "北向南" / "北往南" / "往南" / "南下" / "南向"  → 180 (southbound traffic)
-    ///   "南向北" / "北上"                          → 0
-    ///   "西向東" / "東行"                          → 90
-    ///   "東向西" / "西行"                          → 270
+    ///   "北向南" / "北往南" / "往南" / "南向" / "南下(車道)" → 180 (southbound traffic)
+    ///   "南向北" / "北上"                                → 0
+    ///   "西南向東北"                                     → 45, and the other diagonals likewise
+    ///   "東西向" / "南北雙向" / "往大溪方向" / "單向"         → nil
     public static func heading(fromDirection raw: String) -> Double? {
         let s = raw.replacingOccurrences(of: " ", with: "")
         if s.isEmpty || s.contains("雙向") || s.contains("双向") { return nil }
-        let compass: [Character: Double] = ["北": 0, "東": 90, "东": 90, "南": 180, "西": 270]
         let chars = Array(s)
-        // "X向Y" / "X往Y" / "X至Y" → toward Y
-        if chars.count >= 3 {
-            for i in 1..<(chars.count - 1) where "向往至到".contains(chars[i]) {
-                if compass[chars[i - 1]] != nil, let to = compass[chars[i + 1]] { return to }
-            }
+        let arrows: Set<Character> = ["向", "往", "至", "到"]
+        /// One heading if every mention agrees, nil if they disagree ("南向60北向70" = both ways).
+        func agreed(_ list: [Double]) -> Double? { Set(list).count == 1 ? list[0] : nil }
+
+        // "X向Y" / "X往Y" with a compass X: heading toward Y (Y may be a diagonal such as 東北).
+        var found: [Double] = []
+        for i in chars.indices where arrows.contains(chars[i]) && i > 0 && compass[chars[i - 1]] != nil {
+            if let to = compassWord(chars, from: i + 1) { found.append(to) }
         }
+        if !found.isEmpty { return agreed(found) }
+
+        // A road axis without a direction ("東西向", "南北向") covers both ways.
+        for pair in ["南北", "北南", "東西", "西東", "东西", "西东"] where s.contains(pair) { return nil }
         if s.contains("北上") { return 0 }
         if s.contains("南下") { return 180 }
         if s.contains("東行") || s.contains("东行") { return 90 }
         if s.contains("西行") { return 270 }
-        // "往Y" / "Y向" (e.g. "南向" = southbound)
-        for i in 0..<chars.count {
-            if chars[i] == "往", i + 1 < chars.count, let to = compass[chars[i + 1]] { return to }
-            if "向行".contains(chars[i]), i > 0, let to = compass[chars[i - 1]],
-               i + 1 >= chars.count || compass[chars[i + 1]] == nil { return to }
+
+        for i in chars.indices {
+            // "往Y" (but not "往南崁方向": 南崁 is a place, so the compass word must end there)
+            if chars[i] == "往", let to = compassWord(chars, from: i + 1) { found.append(to) }
+            // "Y向" (e.g. "南向" = southbound, "西北向" = northwest-bound)
+            if chars[i] == "向", i > 0, compass[chars[i - 1]] != nil, compassWord(chars, from: i + 1) == nil {
+                let startIdx = i >= 2 && compass[chars[i - 2]] != nil ? i - 2 : i - 1
+                if let to = compassWord(chars, from: startIdx) { found.append(to) }
+            }
         }
-        return nil
+        return found.isEmpty ? nil : agreed(found)
+    }
+
+    private static let compass: [Character: Double] = ["北": 0, "東": 90, "东": 90, "南": 180, "西": 270]
+    /// Characters that may follow a compass word: "往南方向", "北上", "南下車道", "東向西(區間測速)", "南向60".
+    private static let wordEnd: Set<Character> = ["方", "向", "上", "下", "車", "车", "道", "(", "（", ")", "）",
+                                                  "、", ",", "，", "/", "0", "1", "2", "3", "4", "5", "6",
+                                                  "7", "8", "9", "北", "東", "东", "南", "西"]
+
+    /// Heading of the compass word starting at `index`: one character ("南") or a diagonal ("東北", "西南"),
+    /// provided it ends there (end of text or one of `wordEnd`), so "南崁" is not read as south.
+    private static func compassWord(_ chars: [Character], from index: Int) -> Double? {
+        guard index < chars.count, let first = compass[chars[index]] else { return nil }
+        var heading = first
+        var length = 1
+        if index + 1 < chars.count, let second = compass[chars[index + 1]] {
+            let pair = [first, second].sorted()
+            let diagonal: Double? = pair == [0, 90] ? 45 : pair == [90, 180] ? 135
+                : pair == [180, 270] ? 225 : pair == [0, 270] ? 315 : nil
+            if let diagonal { heading = diagonal; length = 2 }
+        }
+        let next = index + length
+        guard next >= chars.count || wordEnd.contains(chars[next]) else { return nil }
+        return heading
     }
 }
 

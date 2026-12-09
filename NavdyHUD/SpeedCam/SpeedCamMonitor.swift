@@ -15,8 +15,13 @@ import NavdySpeedCams
 /// started in the foreground so "while using" permission is enough; iOS shows the blue location pill).
 final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
     static let glanceProvider = "tw.navdy.community.speedcam"
-    /// Pre-filled in Settings; any URL that returns the dataset as CSV or JSON works.
-    static let defaultSourceURL = ""
+    /// 警政署「測速執法設置點」CSV on the MOI open-data platform (data.gov.tw dataset 7320).
+    static let defaultSourceURL =
+        "https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/EA5E6FCD-B82D-43B7-A5CF-E9893253187E/resource/7205DFCF-0903-4A58-82F9-86B6E034D6FE/download"
+    /// Snapshot shipped in the app so alerts work from the first launch, offline.
+    static let bundledFile = "speedcams_npa"
+    /// Refresh from `sourceURL` at launch when the data is older than this.
+    static let refreshInterval: TimeInterval = 7 * 24 * 3600
 
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Keys.enabled); applyRunningState() } }
     @Published var voiceEnabled: Bool { didSet { defaults.set(voiceEnabled, forKey: Keys.voice) } }
@@ -58,7 +63,8 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         voiceEnabled = defaults.object(forKey: Keys.voice) as? Bool ?? true
         hudEnabled = defaults.object(forKey: Keys.hud) as? Bool ?? true
         warnDistance = defaults.object(forKey: Keys.distance) as? Int ?? 0
-        sourceURL = defaults.string(forKey: Keys.url) ?? Self.defaultSourceURL
+        let savedURL = defaults.string(forKey: Keys.url) ?? ""
+        sourceURL = savedURL.isEmpty ? Self.defaultSourceURL : savedURL
         dataDate = defaults.object(forKey: Keys.date) as? Date
         dataSource = defaults.string(forKey: Keys.source)
         super.init()
@@ -72,8 +78,10 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         speech.delegate = self
 
         loadStoredCameras()
+        if cameraCount == 0 { loadBundledCameras() }
         configureAlerter()
         applyRunningState()
+        refreshIfStale()
     }
 
     // MARK: - Data
@@ -91,6 +99,22 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         cameraCount = cams.count
     }
 
+    private func loadBundledCameras() {
+        guard let url = Bundle.main.url(forResource: Self.bundledFile, withExtension: "csv"),
+              let data = try? Data(contentsOf: url),
+              let cams = try? SpeedCameraParser.parse(data) else { return }
+        alerter.load(cams)
+        cameraCount = cams.count
+        if dataSource == nil { dataSource = "App 內建（警政署）" }
+    }
+
+    /// Quietly refreshes from the source URL when the data is missing or older than `refreshInterval`.
+    private func refreshIfStale() {
+        let age = dataDate.map { Date().timeIntervalSince($0) } ?? .infinity
+        guard age > Self.refreshInterval, !sourceURL.isEmpty else { return }
+        Task { await downloadFromURL(quiet: true) }
+    }
+
     /// Import a CSV/JSON file picked in the Files app.
     func importFile(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -104,7 +128,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     /// Download the dataset from `sourceURL`.
-    func downloadFromURL() async {
+    func downloadFromURL(quiet: Bool = false) async {
         let text = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: text), url.scheme?.hasPrefix("http") == true else {
             await MainActor.run { importMessage = "❌ 網址格式不正確" }
@@ -119,7 +143,13 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
             }
             try await MainActor.run { try install(data, source: url.host ?? text) }
         } catch {
-            await MainActor.run { importMessage = "❌ 下載失敗：\(Self.describe(error))" }
+            await MainActor.run {
+                if quiet {
+                    hud.note("測速照相資料自動更新失敗：\(Self.describe(error))（沿用現有資料）")
+                } else {
+                    importMessage = "❌ 下載失敗：\(Self.describe(error))"
+                }
+            }
         }
         await MainActor.run { busy = false }
     }

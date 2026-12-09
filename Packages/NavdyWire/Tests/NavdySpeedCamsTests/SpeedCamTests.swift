@@ -16,12 +16,34 @@ final class DirectionTests: XCTestCase {
         XCTAssertNil(SpeedCamera.heading(fromDirection: "順向(往機場方向)"))
         XCTAssertNil(SpeedCamera.heading(fromDirection: ""))
     }
+
+    /// Spellings seen in the real 警政署 dataset (NPA_TD1.csv, Dec 2026).
+    func testRealDatasetSpellings() {
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "西南向東北"), 45)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "西北向東南"), 135)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "東北向西南"), 225)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "東南向西北"), 315)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "北向"), 0)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "西向(區間測速)"), 270)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "南下車道"), 180)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "往北上方向"), 0)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "介壽路往北"), 0)
+        XCTAssertEqual(SpeedCamera.heading(fromDirection: "東往西向"), 270)
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "東西向"))
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "南北向"))
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "往南崁方向"))      // 南崁 is a place
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "南向60北向70"))    // both ways
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "南向北(區間測速) 北向南(區間測速)"))
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "往大溪方向"))
+        XCTAssertNil(SpeedCamera.heading(fromDirection: "單向"))
+    }
 }
 
 final class ParserTests: XCTestCase {
     func testNPACsv() throws {
         let csv = """
         \u{FEFF}CityName,RegionName,Address,DeptNm,BranchNm,Longitude,Latitude,direct,limit
+        設置縣市,設置市區鄉鎮,設置地址,管轄警局,管轄分局,經度,緯度,拍攝方向,速限
         宜蘭縣,宜蘭市,宜興橋南端(往羅東)+50m南下,宜蘭縣政府警察局,宜蘭分局,121.75987,24.760712,北向南,50
         金門縣,金城鎮,"環島南路小西門路段, 近路口",金門縣警察局,金城分局,118.32414,24.413134,東西雙向,60
         某縣,某區,沒有座標,某局,某分局,,,雙向,50

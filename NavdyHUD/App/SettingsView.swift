@@ -111,16 +111,15 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
-            Button(speedCams.busy ? "下載中…" : "從網址更新") { Task { await speedCams.downloadFromURL() } }
+            Button(speedCams.busy ? "下載中…" : "立即更新") { Task { await speedCams.downloadFromURL() } }
                 .disabled(speedCams.busy || speedCams.sourceURL.trimmingCharacters(in: .whitespaces).isEmpty)
             if let m = speedCams.importMessage { Text(m).font(.footnote) }
         } header: {
             Text("測速照相資料")
         } footer: {
             Text("資料來源：警政署「測速執法設置點」（政府資料開放平臺 data.gov.tw 資料集 7320）。" +
-                 "在 iPhone 用 Safari 開啟該頁，下載 CSV 或 JSON 存到「檔案」後按上方匯入；" +
-                 "或把下載連結貼到網址欄，之後按「從網址更新」即可取得最新資料。" +
-                 "也接受各縣市與國道的測速點資料（需含經緯度欄位）。")
+                 "App 已內建一份資料，開啟時若超過 7 天未更新會自動從上方網址下載最新版。" +
+                 "也可以匯入各縣市與國道的測速點 CSV / JSON（需含經緯度欄位）。")
         }
     }
 
