@@ -4,7 +4,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    @EnvironmentObject private var hud: HUDController
     @EnvironmentObject private var search: PlaceSearch
+    @EnvironmentObject private var quickPlaces: QuickPlaces
     @EnvironmentObject private var speedCams: SpeedCamMonitor
     @State private var showImporter = false
     @Environment(\.dismiss) private var dismiss
@@ -15,6 +17,39 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("HUD 連線") {
+                    Button("配對 HUD（第一次使用）") { hud.pair() }
+                    Button("重新掃描") { hud.rescan() }
+                }
+
+                Section {
+                    ForEach($quickPlaces.places) { $place in
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("名稱", text: $place.name).font(.headline)
+                            TextField("地址", text: $place.address, axis: .vertical)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    Button("恢復預設地點") { quickPlaces.resetPlaces() }
+                    if !quickPlaces.recents.isEmpty {
+                        Button("清除最近搜尋（\(quickPlaces.recents.count) 筆）", role: .destructive) {
+                            quickPlaces.clearRecents()
+                        }
+                    }
+                } header: {
+                    Text("常用地點")
+                } footer: {
+                    Text("主畫面「目的地」上方的三個按鈕。改了地址後，下次按下時會重新查座標。")
+                }
+
+                Section {
+                    NavigationLink("通訊紀錄（\(hud.logLines.count)）") { LogView().environmentObject(hud) }
+                    Button("複製全部紀錄") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
+                } header: {
+                    Text("紀錄")
+                }
+
                 Section {
                     Picker("搜尋來源", selection: $search.provider) {
                         ForEach(SearchProvider.allCases) { Text($0.title).tag($0) }
@@ -132,6 +167,25 @@ struct SettingsView: View {
             testResult = r.isEmpty ? "金鑰可用，但沒有搜尋結果。" : "✅ 金鑰可用：\(r[0].mainText)"
         } catch {
             testResult = "❌ " + GooglePlacesClient.describe(error)
+        }
+    }
+}
+
+/// HUD communication log, newest first.
+struct LogView: View {
+    @EnvironmentObject private var hud: HUDController
+
+    var body: some View {
+        List {
+            ForEach(Array(hud.logLines.suffix(300).enumerated().reversed()), id: \.offset) { item in
+                Text(item.element).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+            }
+        }
+        .navigationTitle("通訊紀錄")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("複製") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
+            }
         }
     }
 }

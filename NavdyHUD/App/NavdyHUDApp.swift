@@ -5,6 +5,7 @@ struct NavdyHUDApp: App {
     @StateObject private var hud: HUDController
     @StateObject private var search = PlaceSearch()
     @StateObject private var speedCams: SpeedCamMonitor
+    @StateObject private var quickPlaces = QuickPlaces()
 
     init() {
         let hud = HUDController()
@@ -18,6 +19,7 @@ struct NavdyHUDApp: App {
                 .environmentObject(hud)
                 .environmentObject(search)
                 .environmentObject(speedCams)
+                .environmentObject(quickPlaces)
         }
     }
 }

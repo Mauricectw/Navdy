@@ -7,6 +7,7 @@ struct ContentView: View {
     @EnvironmentObject private var hud: HUDController
     @EnvironmentObject private var search: PlaceSearch
     @EnvironmentObject private var speedCams: SpeedCamMonitor
+    @EnvironmentObject private var quickPlaces: QuickPlaces
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSettings = false
@@ -18,7 +19,6 @@ struct ContentView: View {
                 navigationSection
                 speedCamSection
                 searchSection
-                logSection
             }
             .navigationTitle("Navdy HUD")
             .toolbar {
@@ -27,7 +27,11 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: $showSettings) {
-                SettingsView().environmentObject(search).environmentObject(speedCams)
+                SettingsView()
+                    .environmentObject(hud)
+                    .environmentObject(search)
+                    .environmentObject(speedCams)
+                    .environmentObject(quickPlaces)
             }
         }
     }
@@ -39,8 +43,7 @@ struct ContentView: View {
             switch hud.connection {
             case .searching:
                 Label("尋找 HUD 中…", systemImage: "antenna.radiowaves.left.and.right")
-                Button("配對 HUD（第一次使用）") { hud.pair() }
-                Button("重新掃描") { hud.rescan() }
+                Text("第一次使用請到「設定 → HUD 連線」配對").font(.footnote).foregroundStyle(.secondary)
             case .connecting(let name):
                 Label("連線到 \(name)…", systemImage: "hourglass")
             case .connected(let name):
@@ -115,6 +118,16 @@ struct ContentView: View {
 
     private var searchSection: some View {
         Section {
+            HStack(spacing: 10) {
+                ForEach(quickPlaces.places) { place in
+                    Button { go(place) } label: {
+                        Text(place.name).font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(resolving)
+                }
+            }
+            .listRowSeparator(.hidden)
             TextField(search.effectiveProvider == .google ? "搜尋 Google 地圖" : "搜尋地點或地址",
                       text: $search.query)
                 .textInputAutocapitalization(.never)
@@ -139,10 +152,27 @@ struct ContentView: View {
                 }
                 .disabled(resolving)
             }
+            if search.query.isEmpty {
+                ForEach(Array(quickPlaces.recents.enumerated()), id: \.offset) { _, d in
+                    Button { start(d) } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(d.name).foregroundStyle(.primary)
+                                if let a = d.address, !a.isEmpty {
+                                    Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(resolving)
+                }
+            }
         } header: {
             Text("目的地")
         } footer: {
-            Text("搜尋來源：\(search.effectiveProvider.title)。也可以在 Google 地圖 App 按「分享」→「複製」，再按上面的「貼上」。")
+            Text("上方三個按鈕是常用地點（到設定修改地址），下方是最近三筆搜尋。搜尋來源：\(search.effectiveProvider.title)；也可以在 Google 地圖 App 按「分享」→「複製」，再按「貼上」。")
         }
     }
 
@@ -153,13 +183,9 @@ struct ContentView: View {
             defer { resolving = false }
             do {
                 let dest = try await search.resolve(s) { msg in Task { @MainActor in hud.note(msg) } }
-                hud.note("目的地：\(dest.name) \(dest.address ?? "") (\(dest.latitude), \(dest.longitude))")
-                guard hud.isConnected else {
-                    resolveError = "已取得「\(dest.name)」的座標，但 HUD 尚未連線。"
-                    return
-                }
-                hud.navigate(to: dest)
+                quickPlaces.addRecent(dest)
                 search.query = ""
+                start(dest)
             } catch {
                 resolveError = error.localizedDescription
                 hud.note("解析目的地失敗：\(error)")
@@ -167,17 +193,29 @@ struct ContentView: View {
         }
     }
 
-    // MARK: Log
-
-    private var logSection: some View {
-        Section {
-            DisclosureGroup("通訊紀錄（\(hud.logLines.count)）") {
-                ForEach(Array(hud.logLines.suffix(200).enumerated().reversed()), id: \.offset) { item in
-                    Text(item.element).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                }
+    private func go(_ place: QuickPlace) {
+        resolving = true
+        resolveError = nil
+        Task { @MainActor in
+            defer { resolving = false }
+            do {
+                start(try await quickPlaces.resolve(place, google: search.googleClient, near: search.here))
+            } catch {
+                resolveError = error.localizedDescription
+                hud.note("解析常用地點失敗：\(error)")
             }
-            Button("複製全部紀錄") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
         }
+    }
+
+    /// Sends a destination whose coordinates are already known.
+    private func start(_ dest: Destination) {
+        resolveError = nil
+        hud.note("目的地：\(dest.name) \(dest.address ?? "") (\(dest.latitude), \(dest.longitude))")
+        guard hud.isConnected else {
+            resolveError = "已取得「\(dest.name)」的座標，但 HUD 尚未連線。"
+            return
+        }
+        hud.navigate(to: dest)
     }
 }
 

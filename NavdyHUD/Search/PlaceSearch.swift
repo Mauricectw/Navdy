@@ -5,7 +5,7 @@ import MapKit
 import NavdyPlaces
 
 /// Where the HUD should drive to. Coordinates are what the HUD routes on; name/address are labels.
-struct Destination: Equatable {
+struct Destination: Equatable, Codable {
     var name: String
     var address: String?
     var latitude: Double
