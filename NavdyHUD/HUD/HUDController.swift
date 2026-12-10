@@ -36,7 +36,8 @@ final class HUDController: ObservableObject {
     private var lastSent = Date.distantPast
     private var lastTripUpdate = Date.distantPast
     private var lastFixSent = Date.distantPast
-    private var hudRequestedLocation = false
+    /// The HUD's last TransmitLocation answer; nil until it has said anything.
+    private var hudRequestedLocation: Bool?
     private var loggedUnhandled = Set<Int32>()
 
     /// A route request waiting for the HUD to know where it is ("No current position").
@@ -134,12 +135,21 @@ final class HUDController: ObservableObject {
         updateNeedsPhoneLocation()
     }
 
+    /// Firmware (GpsManager.feedLocation): with no fix of its own the HUD switches its location source to
+    /// the phone and stops reporting its u-blox GPS; from then on it asks with TransmitLocation(true/false).
+    /// So: obey TransmitLocation once the HUD has sent one; before that, start feeding while the HUD has no
+    /// fix and keep feeding (its TripUpdates may now come from our own position) until it says stop.
     private func updateNeedsPhoneLocation() {
-        let needs = isConnected && (hudRequestedLocation || !hudHasGPS)
+        let needs: Bool
+        if let requested = hudRequestedLocation {
+            needs = isConnected && requested
+        } else {
+            needs = isConnected && (!hudHasGPS || sendingPhoneLocation)
+        }
         if needs != needsPhoneLocation { needsPhoneLocation = needs }
         if !needs && sendingPhoneLocation {
             sendingPhoneLocation = false
-            log("HUD 已有自己的 GPS，停止傳送手機位置")
+            log("HUD 不再需要手機位置，停止傳送")
         }
     }
 
@@ -181,7 +191,8 @@ final class HUDController: ObservableObject {
             maneuver = nil
             pingTimer?.invalidate(); pingTimer = nil
             hudHasGPS = false
-            hudRequestedLocation = false
+            hudRequestedLocation = nil
+            sendingPhoneLocation = false
             loggedUnhandled.removeAll()
             cancelRouteRetry()
             pendingRoute = nil
@@ -243,8 +254,9 @@ final class HUDController: ObservableObject {
             default: lastRouteStatus = "停止失敗：\(Self.statusText(r.status, raw: r.statusRaw)) \(r.statusDetail ?? "")"
             }
         case .transmitLocation(let t):
-            hudRequestedLocation = t.sendLocation ?? false
-            log("← HUD \(hudRequestedLocation ? "要求" : "不再需要")手機位置")
+            let wants = t.sendLocation ?? false
+            hudRequestedLocation = wants
+            log("← HUD \(wants ? "要求" : "不再需要")手機位置")
             updateNeedsPhoneLocation()
         case .tripUpdate(let t):
             send(.tripUpdateAck, TripUpdateAck(tripNumber: t.tripNumber, sequenceNumber: t.sequenceNumber))

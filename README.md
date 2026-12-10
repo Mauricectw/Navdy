@@ -128,11 +128,11 @@ App 內建一份警政署「測速執法設置點」資料（`NavdyHUD/Resources
 協定上用的是 HUD 韌體原本就支援的「通用 Glance 通知」（`GlanceEvent`、`GLANCE_TYPE_GENERIC`，見 `com/navdy/hud/app/framework/glance/GlanceHandler.java`），不需要改 HUD 韌體。
 
 > 測速點資料以警政署公告為準，可能有新增、移除或座標誤差；提醒只是輔助，請依路旁標誌行駛。
-## 六、HUD 定位（v0.2.2）
+## 六、HUD 定位（v0.2.2–0.2.3）
 
 HUD 剛開機時自己的 GPS 還沒定位，這時送出路線會被拒絕（`status=3 No current position`）。現在 App 會：
 
-- 在 HUD 還沒定位時，把 iPhone 的 GPS 位置每秒傳給 HUD（`LocationPkg.Coordinate`，訊息類型 1）；HUD 自己定位後（開始送 `TripUpdate`，類型 82）就停止。HUD 主動用 `TransmitLocation`（類型 52）要求時也會傳。
+- 在 HUD 還沒定位時，把 iPhone 的 GPS 位置每秒傳給 HUD（`LocationPkg.Coordinate`，訊息類型 1）。韌體 `GpsManager.feedLocation` 在自己沒有定位時會把定位來源切到手機、暫停 u-blox 回報，之後用 `TransmitLocation`（類型 52）通知手機開始／停止，所以一旦開始傳就持續傳，直到 HUD 說停（v0.2.3 修正：v0.2.2 會在看到 `TripUpdate` 時就停，可能讓 HUD 在兩個來源間來回切換）。
 - 路線請求遇到「尚未定位」會每 5 秒自動重試，最多約 1 分鐘；HUD 一定位就立刻重送。
 - 回覆 HUD 的 `TripUpdate`（`TripUpdateAck`），連線時 HUD 詢問的選用資料只在紀錄出現一次。
 - 「停止導航」會清掉 App 的導航卡片並顯示結果（HUD 沒有進行中的導航時也會告訴你）。
