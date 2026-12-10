@@ -48,6 +48,8 @@ struct ContentView: View {
                 if let info = hud.hudInfo {
                     LabeledContent("HUD 韌體", value: info.clientVersion)
                 }
+                LabeledContent("HUD 定位", value: hud.hudHasGPS ? "HUD GPS 已定位"
+                               : hud.sendingPhoneLocation ? "使用手機 GPS" : "等待定位…")
             }
         }
     }

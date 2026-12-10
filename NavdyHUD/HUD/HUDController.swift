@@ -24,16 +24,34 @@ final class HUDController: ObservableObject {
     @Published private(set) var activeLabel: String?
     @Published private(set) var lastRouteStatus: String?
     @Published private(set) var logLines: [String] = []
+    /// The HUD's own GPS has a fix (it sends TripUpdate about once a second while it does).
+    @Published private(set) var hudHasGPS = false
+    /// The phone should feed its position to the HUD: connected and the HUD has no fix or asked for it.
+    @Published private(set) var needsPhoneLocation = false
+    @Published private(set) var sendingPhoneLocation = false
 
     private let link = HUDLink()
     private var pingTimer: Timer?
+    private var gpsTimer: Timer?
     private var lastSent = Date.distantPast
+    private var lastTripUpdate = Date.distantPast
+    private var lastFixSent = Date.distantPast
+    private var hudRequestedLocation = false
+    private var loggedUnhandled = Set<Int32>()
+
+    /// A route request waiting for the HUD to know where it is ("No current position").
+    private var pendingRoute: Destination?
+    private var routeAttempts = 0
+    private var retryWork: DispatchWorkItem?
+    private static let routeRetryDelay: TimeInterval = 5
+    private static let maxRouteAttempts = 12   // ≈ 1 minute
 
     init() {
         link.log = { [weak self] in self?.log($0) }
         link.onStateChange = { [weak self] in self?.linkStateChanged($0) }
         link.onEvent = { [weak self] in self?.received($0) }
         link.start()
+        gpsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkHudGPS() }
     }
 
     // MARK: - Actions
@@ -47,14 +65,82 @@ final class HUDController: ObservableObject {
     }
 
     func navigate(to dest: Destination) {
+        cancelRouteRetry()
+        pendingRoute = dest
+        routeAttempts = 0
+        activeLabel = dest.name
+        sendRoute(dest)
+    }
+
+    private func sendRoute(_ dest: Destination) {
         let c = Coordinate(latitude: dest.latitude, longitude: dest.longitude)
         let request = NavigationRouteRequest(destination: c, label: dest.name, streetAddress: dest.address,
                                              autoNavigate: true, requestId: UUID().uuidString,
                                              destinationDisplay: c)
-        activeLabel = dest.name
-        lastRouteStatus = "已送出路線請求，等待 HUD 計算…"
+        routeAttempts += 1
+        if routeAttempts == 1 { lastRouteStatus = "已送出路線請求，等待 HUD 計算…" }
         send(.navigationRouteRequest, request)
-        log("→ 路線請求：\(dest.name) (\(dest.latitude), \(dest.longitude))")
+        log("→ 路線請求\(routeAttempts > 1 ? "（重試 \(routeAttempts - 1)）" : "")：\(dest.name) (\(dest.latitude), \(dest.longitude))")
+    }
+
+    /// The HUD answered "no position yet": keep the request and try again shortly. Meanwhile the phone
+    /// feeds its GPS to the HUD, and a retry goes out as soon as the HUD reports a fix of its own.
+    private func scheduleRouteRetry(_ dest: Destination) {
+        guard routeAttempts < Self.maxRouteAttempts else {
+            pendingRoute = nil
+            lastRouteStatus = "路線失敗：HUD 一直無法定位。請把車開到空曠處等 HUD 取得 GPS 後再試。"
+            return
+        }
+        let via = sendingPhoneLocation ? "已改用手機 GPS 提供位置，" : ""
+        lastRouteStatus = "HUD 還沒取得定位，\(via)\(Int(Self.routeRetryDelay)) 秒後自動重試（第 \(routeAttempts) 次）…"
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let dest = self.pendingRoute else { return }
+            self.sendRoute(dest)
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.routeRetryDelay, execute: work)
+    }
+
+    private func retryRouteNow() {
+        guard let dest = pendingRoute, retryWork != nil else { return }
+        cancelRouteRetry()
+        sendRoute(dest)
+    }
+
+    private func cancelRouteRetry() {
+        retryWork?.cancel()
+        retryWork = nil
+    }
+
+    // MARK: - Phone GPS → HUD
+
+    /// Called for every phone location fix; forwarded (≤ 1 Hz) only while the HUD needs it.
+    func feedPhoneLocation(_ fix: LocationFixMessage) {
+        guard needsPhoneLocation, isConnected else { return }
+        guard Date().timeIntervalSince(lastFixSent) >= 1 else { return }
+        if !sendingPhoneLocation {
+            sendingPhoneLocation = true
+            log("→ HUD 尚未定位，改用手機 GPS 提供位置")
+        }
+        send(.coordinate, fix)
+        lastFixSent = Date()
+    }
+
+    private func checkHudGPS() {
+        if hudHasGPS, Date().timeIntervalSince(lastTripUpdate) > 6 {
+            hudHasGPS = false
+            log("HUD GPS 訊號中斷")
+        }
+        updateNeedsPhoneLocation()
+    }
+
+    private func updateNeedsPhoneLocation() {
+        let needs = isConnected && (hudRequestedLocation || !hudHasGPS)
+        if needs != needsPhoneLocation { needsPhoneLocation = needs }
+        if !needs && sendingPhoneLocation {
+            sendingPhoneLocation = false
+            log("HUD 已有自己的 GPS，停止傳送手機位置")
+        }
     }
 
     func note(_ s: String) { log(s) }
@@ -68,8 +154,21 @@ final class HUDController: ObservableObject {
     }
 
     func stopNavigation() {
+        cancelRouteRetry()
+        pendingRoute = nil
+        lastRouteStatus = "已送出停止…"
         send(.navigationSessionRequest, NavigationSessionRequest(newState: .stopped))
         log("→ 停止導航")
+    }
+
+    /// Clears the navigation card in the app.
+    private func clearNavigation(_ message: String) {
+        cancelRouteRetry()
+        pendingRoute = nil
+        maneuver = nil
+        activeLabel = nil
+        sessionState = nil
+        lastRouteStatus = message
     }
 
     // MARK: - Link callbacks
@@ -81,6 +180,12 @@ final class HUDController: ObservableObject {
             hudInfo = nil
             maneuver = nil
             pingTimer?.invalidate(); pingTimer = nil
+            hudHasGPS = false
+            hudRequestedLocation = false
+            loggedUnhandled.removeAll()
+            cancelRouteRetry()
+            pendingRoute = nil
+            updateNeedsPhoneLocation()
         case .opening(let name):
             connection = .connecting(name)
         case .open(let name):
@@ -91,6 +196,7 @@ final class HUDController: ObservableObject {
             pingTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
                 self?.pingIfIdle()
             }
+            updateNeedsPhoneLocation()
         }
     }
 
@@ -110,13 +216,18 @@ final class HUDController: ObservableObject {
             maneuver = m
             if let s = m.navigationState { sessionState = s }
         case .routeResponse(let r):
+            log("← 路線回應 status=\(r.statusRaw) 結果數=\(r.results.count)")
+            if (r.status == .noLocationService || r.status == .notReady), let dest = pendingRoute {
+                scheduleRouteRetry(dest)
+                return
+            }
+            pendingRoute = nil
             if r.status == .success, let first = r.results.first {
                 lastRouteStatus = "路線：\(Self.km(first.lengthMeters))，約 \(first.durationSeconds / 60) 分鐘" +
                     (first.via.map { "，經 \($0)" } ?? "")
             } else {
-                lastRouteStatus = "路線失敗：\(r.status.map { "\($0)" } ?? "\(r.statusRaw)") \(r.statusDetail ?? "")"
+                lastRouteStatus = "路線失敗：\(Self.statusText(r.status, raw: r.statusRaw)) \(r.statusDetail ?? "")"
             }
-            log("← 路線回應 status=\(r.statusRaw) 結果數=\(r.results.count)")
         case .routeStatus(let s):
             if let p = s.progress { lastRouteStatus = "HUD 計算路線中… \(p)%" }
         case .sessionStatus(let s):
@@ -126,10 +237,29 @@ final class HUDController: ObservableObject {
             log("← 導航狀態：\(s.sessionState.map { "\($0)" } ?? "\(s.sessionStateRaw)")")
         case .sessionResponse(let r):
             log("← 導航指令回應 status=\(r.statusRaw) \(r.statusDetail ?? "")")
+            switch r.status {
+            case .success: clearNavigation("已停止導航")
+            case .noLocationService, .invalidState, .notReady: clearNavigation("HUD 目前沒有進行中的導航")
+            default: lastRouteStatus = "停止失敗：\(Self.statusText(r.status, raw: r.statusRaw)) \(r.statusDetail ?? "")"
+            }
+        case .transmitLocation(let t):
+            hudRequestedLocation = t.sendLocation ?? false
+            log("← HUD \(hudRequestedLocation ? "要求" : "不再需要")手機位置")
+            updateNeedsPhoneLocation()
+        case .tripUpdate(let t):
+            send(.tripUpdateAck, TripUpdateAck(tripNumber: t.tripNumber, sequenceNumber: t.sequenceNumber))
+            lastTripUpdate = Date()
+            if !hudHasGPS {
+                hudHasGPS = true
+                log("← HUD GPS 已定位")
+                updateNeedsPhoneLocation()
+                retryRouteNow()
+            }
         case .disconnectRequest:
             log("← HUD 要求斷線")
         case .other(let type):
-            log("← 未處理的訊息類型 \(type)")
+            // Mostly the HUD asking for optional data at connect (music, contacts, preferences); log once.
+            if loggedUnhandled.insert(type).inserted { log("← 未處理的訊息類型 \(type)（之後不再顯示）") }
         }
     }
 
@@ -185,6 +315,21 @@ final class HUDController: ObservableObject {
         uname(&info)
         return withUnsafeBytes(of: &info.machine) { raw in
             String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
+    static func statusText(_ status: RequestStatus?, raw: Int32) -> String {
+        switch status {
+        case .success: return "成功"
+        case .notReady: return "HUD 尚未就緒"
+        case .noLocationService: return "HUD 尚未定位"
+        case .serviceError: return "HUD 服務錯誤"
+        case .invalidRequest: return "請求無效"
+        case .invalidState: return "狀態不符"
+        case .notAvailable: return "無法使用"
+        case .alreadyInProgress: return "已在進行中"
+        case .cancelled: return "已取消"
+        default: return "代碼 \(raw)"
         }
     }
 

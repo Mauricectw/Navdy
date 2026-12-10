@@ -3,6 +3,7 @@ import Combine
 import CoreLocation
 import Foundation
 import NavdySpeedCams
+import NavdyWire
 
 /// Fixed speed-camera warnings (固定桿測速照相提醒).
 ///
@@ -46,6 +47,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     private let location = CLLocationManager()
     private let alerter = SpeedCamAlerter()
     private let speech = AVSpeechSynthesizer()
+    private var hudLocationSub: AnyCancellable?
 
     private enum Keys {
         static let enabled = "speedcam.enabled"
@@ -76,6 +78,11 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         location.pausesLocationUpdatesAutomatically = false
         authorization = location.authorizationStatus
         speech.delegate = self
+
+        // The same GPS also feeds the HUD while it has no fix of its own (navigation needs a position).
+        hudLocationSub = hud.$needsPhoneLocation.removeDuplicates().dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyRunningState() }
 
         loadStoredCameras()
         if cameraCount == 0 { loadBundledCameras() }
@@ -185,8 +192,10 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         location.requestWhenInUseAuthorization()
     }
 
+    private var alertsActive: Bool { enabled && cameraCount > 0 }
+
     private func applyRunningState() {
-        let want = enabled && cameraCount > 0
+        let want = alertsActive || hud.needsPhoneLocation
         let allowed = authorization == .authorizedWhenInUse || authorization == .authorizedAlways
         if want && authorization == .notDetermined {
             location.requestWhenInUseAuthorization()
@@ -198,7 +207,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
                 location.showsBackgroundLocationIndicator = true
                 location.startUpdatingLocation()
                 running = true
-                hud.note("測速照相提醒：開始定位")
+                hud.note(alertsActive ? "測速照相提醒：開始定位" : "開始定位（提供 HUD 位置）")
             }
         } else if running {
             location.stopUpdatingLocation()
@@ -206,7 +215,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
             running = false
             currentSpeedKmh = nil
             alerter.reset()
-            hud.note("測速照相提醒：停止定位")
+            hud.note("停止定位")
         }
     }
 
@@ -216,9 +225,17 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        for loc in locations where loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 {
+        for loc in locations where loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 100 {
             // Ignore stale fixes delivered after a pause.
             guard abs(loc.timestamp.timeIntervalSinceNow) < 10 else { continue }
+            hud.feedPhoneLocation(LocationFixMessage(
+                latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
+                accuracy: Float(loc.horizontalAccuracy),
+                altitude: loc.verticalAccuracy >= 0 ? loc.altitude : nil,
+                bearing: loc.course >= 0 ? Float(loc.course) : nil,
+                speed: loc.speed >= 0 ? Float(loc.speed) : nil,
+                timestamp: Int64(loc.timestamp.timeIntervalSince1970 * 1000)))
+            guard alertsActive, loc.horizontalAccuracy <= 50 else { continue }
             let fix = LocationFix(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
                                   speed: loc.speed, course: loc.course, timestamp: loc.timestamp)
             currentSpeedKmh = loc.speed >= 0 ? fix.speedKmh : nil

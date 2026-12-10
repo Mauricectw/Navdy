@@ -52,6 +52,36 @@ final class EncodeTests: XCTestCase {
         XCTAssertEqual(NavdyEvent.encode(.glanceEvent, g).hex, expected.hex)
     }
 
+    // Location / trip messages — expected bytes from Google's protobuf runtime.
+    func testPhoneLocationFix() {
+        let fix = LocationFixMessage(latitude: 24.821683, longitude: 121.027594, accuracy: 5, altitude: 40.5,
+                                     bearing: 90, speed: 13.5, timestamp: 1796900000000)
+        XCTAssertEqual(NavdyEvent.encode(.coordinate, fix).hex,
+                       "1001aa063609dead2cd159d238401136e49f19c4415e401d0000a0402100000000004044402d0000b44235000058413880a2d8fca5344203677073")
+    }
+
+    func testTripUpdateAck() {
+        XCTAssertEqual(NavdyEvent.encode(.tripUpdateAck, TripUpdateAck(tripNumber: 1796900000123, sequenceNumber: 42)).hex,
+                       "1053ba0b0908fba2d8fca534102a")
+    }
+
+    func testDecodeTripUpdate() throws {
+        let bytes = Data(hexString: "1052b20b3208fba2d8fca534102a18e8a9d8fca53420b0092a12096666666666263840119a99999999295e404500008441ad0100008040")
+        guard case .tripUpdate(let t) = try NavdyEvent.decode(bytes) else { return XCTFail("not a trip update") }
+        XCTAssertEqual(t.tripNumber, 1796900000123)
+        XCTAssertEqual(t.sequenceNumber, 42)
+        XCTAssertEqual(t.currentPosition?.latitude ?? 0, 24.15, accuracy: 1e-9)
+        XCTAssertEqual(t.gpsSpeed, 16.5)
+        XCTAssertEqual(t.horizontalAccuracy, 4)
+    }
+
+    func testDecodeTransmitLocation() throws {
+        guard case .transmitLocation(let t) = try NavdyEvent.decode(Data(hexString: "1034c209020801")) else {
+            return XCTFail("not TransmitLocation")
+        }
+        XCTAssertEqual(t.sendLocation, true)
+    }
+
     func testNegativeInt32IsTenBytes() {
         var w = ProtoWriter()
         w.int32(1, -1)

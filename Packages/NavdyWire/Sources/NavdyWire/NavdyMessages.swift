@@ -5,6 +5,7 @@ import Foundation
 
 /// NavdyEvent.MessageType. A payload of type T is carried in NavdyEvent field number T + 100.
 public enum MessageType: Int32 {
+    case coordinate = 1
     case navigationManeuverEvent = 8
     case navigationRouteRequest = 9
     case navigationRouteResponse = 10
@@ -14,9 +15,12 @@ public enum MessageType: Int32 {
     case connectionStateChange = 22
     case deviceInfo = 27
     case ping = 40
+    case transmitLocation = 52
     case disconnectRequest = 53
     case getNavigationSessionState = 55
     case navigationRouteStatus = 88
+    case tripUpdate = 82
+    case tripUpdateAck = 83
     case navigationRouteCancelRequest = 89
     case glanceEvent = 107
 
@@ -68,6 +72,80 @@ public struct Coordinate: ProtoEncodable, ProtoDecodable, Equatable {
         }
         guard let lat, let lon else { throw ProtoError("Coordinate missing lat/lon") }
         latitude = lat; longitude = lon
+    }
+}
+
+/// navdy.LocationPkg.Coordinate as a full GPS fix — the phone's position, sent to the HUD
+/// (MessageType 1) while the HUD has no GPS fix of its own or asks for it with TransmitLocation.
+public struct LocationFixMessage: ProtoEncodable {
+    public var latitude: Double
+    public var longitude: Double
+    public var accuracy: Float?
+    public var altitude: Double?
+    public var bearing: Float?
+    public var speed: Float?
+    /// Unix time in milliseconds.
+    public var timestamp: Int64?
+    public var provider: String?
+
+    public init(latitude: Double, longitude: Double, accuracy: Float? = nil, altitude: Double? = nil,
+                bearing: Float? = nil, speed: Float? = nil, timestamp: Int64? = nil, provider: String? = "gps") {
+        self.latitude = latitude; self.longitude = longitude; self.accuracy = accuracy; self.altitude = altitude
+        self.bearing = bearing; self.speed = speed; self.timestamp = timestamp; self.provider = provider
+    }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.double(1, latitude)
+        w.double(2, longitude)
+        if let accuracy { w.float(3, accuracy) }
+        if let altitude { w.double(4, altitude) }
+        if let bearing { w.float(5, bearing) }
+        if let speed { w.float(6, speed) }
+        if let timestamp { w.int64(7, timestamp) }
+        w.string(8, provider)
+    }
+}
+
+/// navdy.LocationPkg.TransmitLocation — the HUD asking the phone to start/stop sending its position.
+public struct TransmitLocation: ProtoDecodable {
+    public var sendLocation: Bool?
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) where f.number == 1 { sendLocation = f.value.bool }
+    }
+}
+
+/// navdy.TripUpdate — sent by the HUD about once a second while its own GPS has a fix.
+public struct TripUpdate: ProtoDecodable {
+    public var tripNumber: Int64 = 0
+    public var sequenceNumber: Int32 = 0
+    public var currentPosition: Coordinate?
+    public var gpsSpeed: Float?
+    public var horizontalAccuracy: Float?
+
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) {
+            switch f.number {
+            case 1: tripNumber = f.value.int64 ?? 0
+            case 2: sequenceNumber = f.value.int32 ?? 0
+            case 5: currentPosition = try f.value.data.map(Coordinate.init(serialized:))
+            case 8: gpsSpeed = f.value.float
+            case 21: horizontalAccuracy = f.value.float
+            default: break
+            }
+        }
+    }
+}
+
+/// navdy.LocationPkg.TripUpdateAck
+public struct TripUpdateAck: ProtoEncodable {
+    public var tripNumber: Int64
+    public var sequenceNumber: Int32
+    public init(tripNumber: Int64, sequenceNumber: Int32) {
+        self.tripNumber = tripNumber; self.sequenceNumber = sequenceNumber
+    }
+    public func encode(to w: inout ProtoWriter) {
+        w.int64(1, tripNumber)
+        w.int32(2, sequenceNumber)
     }
 }
 
@@ -373,6 +451,8 @@ public enum HUDEvent {
     case sessionStatus(NavigationSessionStatusEvent)
     case sessionResponse(NavigationSessionResponse)
     case disconnectRequest
+    case transmitLocation(TransmitLocation)
+    case tripUpdate(TripUpdate)
     case other(type: Int32)
 }
 
@@ -401,6 +481,8 @@ public enum NavdyEvent {
         case .navigationSessionStatusEvent: return .sessionStatus(try NavigationSessionStatusEvent(serialized: payload))
         case .navigationSessionResponse: return .sessionResponse(try NavigationSessionResponse(serialized: payload))
         case .disconnectRequest: return .disconnectRequest
+        case .transmitLocation: return .transmitLocation(try TransmitLocation(serialized: payload))
+        case .tripUpdate: return .tripUpdate(try TripUpdate(serialized: payload))
         default: return .other(type: typeRaw)
         }
     }
