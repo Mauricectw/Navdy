@@ -66,6 +66,36 @@ final class EncodeTests: XCTestCase {
                        "1023ba08160880a2d8fca534120b417369612f5461697065691801")
     }
 
+    func testFavoriteDestinationsUpdate() {
+        let d = DestinationEntry(position: Coordinate(latitude: 24.15, longitude: 120.65), fullAddress: "台中市大容東街88號",
+                                 title: "台中", subtitle: "台中市大容東街88號", favoriteType: .custom, identifier: "quick:taichung")
+        let u = DestinationsUpdate(status: .success, serialNumber: 1796900000000, destinations: [d])
+        XCTAssertEqual(NavdyEvent.encode(.favoriteDestinationsUpdate, u).hex,
+                       "1043ba0a850108011880a2d8fca534227a0a12096666666666263840119a99999999295e401212096666666666263840119a99999999295e401a1ae58fb0e4b8ade5b882e5a4a7e5aeb9e69db1e8a1973838e8999f2206e58fb0e4b8ad2a1ae58fb0e4b8ade5b882e5a4a7e5aeb9e69db1e8a1973838e8999f380a420e717569636b3a7461696368756e67")
+    }
+
+    func testDriverProfilePreferencesUpdate() {
+        var p = DriverProfilePreferences(serialNumber: 7)
+        p.locale = "zh_TW"; p.unitSystem = .metric; p.autoOnEnabled = true; p.displayFormat = .normal
+        p.dialLongPressAction = .placeSearch
+        XCTAssertEqual(NavdyEvent.encode(.driverProfilePreferencesUpdate,
+                                         PreferencesUpdate(status: .success, serialNumber: 7, preferences: p)).hex,
+                       "1033ba091808011807221208075001580062057a685f54576800900101")
+    }
+
+    func testPreferencesVersionIsCurrent() {
+        let u = PreferencesUpdate<NavigationPreferences>(status: .versionIsCurrent, serialNumber: 7)
+        XCTAssertEqual(NavdyEvent.encode(.navigationPreferencesUpdate, u).hex, "103bfa090408081807")
+    }
+
+    func testDecodeSerialRequest() throws {
+        guard case .serialRequest(let type, let r) = try NavdyEvent.decode(Data(hexString: "1042b20a020805")) else {
+            return XCTFail("not a serial request")
+        }
+        XCTAssertEqual(type, .favoriteDestinationsRequest)
+        XCTAssertEqual(r.serialNumber, 5)
+    }
+
     func testTripUpdateAck() {
         XCTAssertEqual(NavdyEvent.encode(.tripUpdateAck, TripUpdateAck(tripNumber: 1796900000123, sequenceNumber: 42)).hex,
                        "1053ba0b0908fba2d8fca534102a")

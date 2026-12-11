@@ -1,4 +1,5 @@
 import CoreLocation
+import NavdyWire
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -7,6 +8,7 @@ struct SettingsView: View {
     @EnvironmentObject private var hud: HUDController
     @EnvironmentObject private var search: PlaceSearch
     @EnvironmentObject private var quickPlaces: QuickPlaces
+    @EnvironmentObject private var hudPrefs: HUDPreferences
     @EnvironmentObject private var speedCams: SpeedCamMonitor
     @State private var showImporter = false
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +25,46 @@ struct SettingsView: View {
                     Toggle("抵達目的地後自動結束導航", isOn: Binding(get: { hud.autoStopOnArrival },
                                                          set: { hud.autoStopOnArrival = $0 }))
                     Button("同步 HUD 時間") { hud.syncClock() }.disabled(!hud.isConnected)
+                }
+
+                Section {
+                    Picker("HUD 語言", selection: $hudPrefs.language) {
+                        ForEach(HUDPreferences.Language.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("單位", selection: $hudPrefs.metric) {
+                        Text("公制（公里）").tag(true)
+                        Text("英制（英里）").tag(false)
+                    }
+                    Toggle("發動車子時自動開機", isOn: $hudPrefs.autoOn)
+                    Toggle("精簡顯示", isOn: $hudPrefs.compactDisplay)
+                } header: {
+                    Text("HUD 顯示")
+                } footer: {
+                    Text("連上 HUD 時自動同步，連線中修改會立刻送到 HUD。")
+                }
+
+                Section {
+                    Picker("路線", selection: $hudPrefs.shortestRoute) {
+                        Text("最快").tag(false)
+                        Text("最短").tag(true)
+                    }
+                    Picker("依路況重新規劃", selection: $hudPrefs.reroute) {
+                        Text("自動").tag(NavigationPreferences.RerouteForTraffic.automatic)
+                        Text("先詢問").tag(NavigationPreferences.RerouteForTraffic.confirm)
+                        Text("不要").tag(NavigationPreferences.RerouteForTraffic.never)
+                    }
+                    Toggle("語音逐向導航", isOn: $hudPrefs.spokenTurnByTurn)
+                    Toggle("超速語音提醒", isOn: $hudPrefs.spokenSpeedLimitWarnings)
+                    Toggle("HUD 內建測速照相語音", isOn: $hudPrefs.spokenCameraWarnings)
+                    Toggle("走高速公路", isOn: $hudPrefs.allowHighways)
+                    Toggle("走收費道路", isOn: $hudPrefs.allowTollRoads)
+                    Toggle("走隧道", isOn: $hudPrefs.allowTunnels)
+                    Toggle("搭渡輪", isOn: $hudPrefs.allowFerries)
+                    Toggle("走未鋪面道路", isOn: $hudPrefs.allowUnpavedRoads)
+                } header: {
+                    Text("HUD 導航")
+                } footer: {
+                    Text("「HUD 內建測速照相語音」用的是 HUD 地圖裡的舊資料，預設關閉；App 的測速照相提醒用的是警政署最新資料。")
                 }
 
                 Section {
@@ -43,7 +85,7 @@ struct SettingsView: View {
                 } header: {
                     Text("常用地點")
                 } footer: {
-                    Text("主畫面「目的地」上方的三個按鈕。改了地址後，下次按下時會重新查座標。")
+                    Text("主畫面「目的地」上方的三個按鈕，也會同步到 HUD 的「最愛」選單，可以直接用 HUD 選。最近三筆搜尋會出現在 HUD 的建議目的地。改了地址後會重新查座標。")
                 }
 
                 Section {

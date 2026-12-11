@@ -8,6 +8,7 @@ struct ContentView: View {
     @EnvironmentObject private var search: PlaceSearch
     @EnvironmentObject private var speedCams: SpeedCamMonitor
     @EnvironmentObject private var quickPlaces: QuickPlaces
+    @EnvironmentObject private var hudPrefs: HUDPreferences
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSettings = false
@@ -32,6 +33,7 @@ struct ContentView: View {
                     .environmentObject(search)
                     .environmentObject(speedCams)
                     .environmentObject(quickPlaces)
+                    .environmentObject(hudPrefs)
             }
         }
     }

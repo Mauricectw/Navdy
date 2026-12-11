@@ -15,6 +15,14 @@ public enum MessageType: Int32 {
     case connectionStateChange = 22
     case deviceInfo = 27
     case dateTimeConfiguration = 35
+    case driverProfilePreferencesRequest = 50
+    case driverProfilePreferencesUpdate = 51
+    case navigationPreferencesRequest = 58
+    case navigationPreferencesUpdate = 59
+    case favoriteDestinationsRequest = 66
+    case favoriteDestinationsUpdate = 67
+    case recommendedDestinationsRequest = 68
+    case recommendedDestinationsUpdate = 69
     case ping = 40
     case transmitLocation = 52
     case disconnectRequest = 53
@@ -129,6 +137,168 @@ public struct DateTimeConfiguration: ProtoEncodable {
         w.int64(1, timestamp)
         w.string(2, timezone)
         if let format { w.int32(3, format.rawValue) }
+    }
+}
+
+// MARK: - Preferences / destinations sync
+//
+// The HUD asks for each data set at connect with its cached serial_number. The phone answers with an
+// *Update: REQUEST_VERSION_IS_CURRENT when the serial matches, otherwise REQUEST_SUCCESS with the data
+// and the phone's serial. The phone may also push an *Update on its own when the data changes.
+
+/// Any of the *Request messages that carry only `optional int64 serial_number = 1`.
+public struct SerialRequest: ProtoDecodable {
+    public var serialNumber: Int64?
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) where f.number == 1 { serialNumber = f.value.int64 }
+    }
+}
+
+/// navdy.DestinationPkg.Destination
+public struct DestinationEntry: ProtoEncodable {
+    public enum FavoriteType: Int32 { case none = 0, home = 1, work = 2, contact = 3, custom = 10 }
+    public enum SuggestionType: Int32 { case none = 0, calendar = 1, recent = 2 }
+
+    public var position: Coordinate
+    public var fullAddress: String
+    public var title: String
+    public var subtitle: String
+    public var favoriteType: FavoriteType
+    public var identifier: String
+    public var suggestionType: SuggestionType?
+    public var isRecommendation: Bool?
+    /// Unix time in milliseconds.
+    public var lastNavigatedTo: Int64?
+
+    public init(position: Coordinate, fullAddress: String, title: String, subtitle: String,
+                favoriteType: FavoriteType, identifier: String, suggestionType: SuggestionType? = nil,
+                isRecommendation: Bool? = nil, lastNavigatedTo: Int64? = nil) {
+        self.position = position; self.fullAddress = fullAddress; self.title = title; self.subtitle = subtitle
+        self.favoriteType = favoriteType; self.identifier = identifier; self.suggestionType = suggestionType
+        self.isRecommendation = isRecommendation; self.lastNavigatedTo = lastNavigatedTo
+    }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.message(1, position)
+        w.message(2, position)
+        w.string(3, fullAddress)
+        w.string(4, title)
+        w.string(5, subtitle)
+        w.int32(7, favoriteType.rawValue)
+        w.string(8, identifier)
+        if let suggestionType { w.int32(9, suggestionType.rawValue) }
+        w.bool(10, isRecommendation)
+        if let lastNavigatedTo { w.int64(11, lastNavigatedTo) }
+    }
+}
+
+/// FavoriteDestinationsUpdate / RecommendedDestinationsUpdate (same layout).
+public struct DestinationsUpdate: ProtoEncodable {
+    public var status: RequestStatus
+    public var serialNumber: Int64
+    public var destinations: [DestinationEntry]
+    public init(status: RequestStatus, serialNumber: Int64, destinations: [DestinationEntry] = []) {
+        self.status = status; self.serialNumber = serialNumber; self.destinations = destinations
+    }
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, status.rawValue)
+        w.int64(3, serialNumber)
+        for d in destinations { w.message(4, d) }
+    }
+}
+
+/// navdy.PreferencesPkg.DriverProfilePreferences (the fields this app manages).
+public struct DriverProfilePreferences: ProtoEncodable {
+    public enum UnitSystem: Int32 { case metric = 0, imperial = 1 }
+    public enum DisplayFormat: Int32 { case normal = 0, compact = 1 }
+    public enum DialLongPressAction: Int32 { case voiceAssistant = 0, placeSearch = 1 }
+
+    public var serialNumber: Int64
+    public var driverName: String?
+    public var deviceName: String?
+    public var carMake: String?
+    public var carModel: String?
+    public var carYear: String?
+    public var autoOnEnabled: Bool?
+    public var displayFormat: DisplayFormat?
+    /// Java locale, e.g. "zh_TW", "en_US".
+    public var locale: String?
+    public var unitSystem: UnitSystem?
+    public var dialLongPressAction: DialLongPressAction?
+
+    public init(serialNumber: Int64) { self.serialNumber = serialNumber }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.int64(1, serialNumber)
+        w.string(2, driverName)
+        w.string(3, deviceName)
+        w.string(7, carMake)
+        w.string(8, carModel)
+        w.string(9, carYear)
+        w.bool(10, autoOnEnabled)
+        if let displayFormat { w.int32(11, displayFormat.rawValue) }
+        w.string(12, locale)
+        if let unitSystem { w.int32(13, unitSystem.rawValue) }
+        if let dialLongPressAction { w.int32(18, dialLongPressAction.rawValue) }
+    }
+}
+
+/// navdy.PreferencesPkg.NavigationPreferences
+public struct NavigationPreferences: ProtoEncodable {
+    public enum RerouteForTraffic: Int32 { case confirm = 0, automatic = 1, never = 2 }
+    public enum RoutingType: Int32 { case fastest = 0, shortest = 1 }
+
+    public var serialNumber: Int64
+    public var rerouteForTraffic: RerouteForTraffic = .confirm
+    public var routingType: RoutingType = .fastest
+    public var spokenTurnByTurn = true
+    public var spokenSpeedLimitWarnings = true
+    public var showTrafficInOpenMap = true
+    public var showTrafficWhileNavigating = true
+    public var allowHighways = true
+    public var allowTollRoads = true
+    public var allowFerries = true
+    public var allowTunnels = true
+    public var allowUnpavedRoads = true
+    public var allowAutoTrains = true
+    public var allowHOVLanes = true
+    public var spokenCameraWarnings = false
+    public var phoneticTurnByTurn = false
+
+    public init(serialNumber: Int64) { self.serialNumber = serialNumber }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.int64(1, serialNumber)
+        w.int32(2, rerouteForTraffic.rawValue)
+        w.int32(3, routingType.rawValue)
+        w.bool(4, spokenTurnByTurn)
+        w.bool(5, spokenSpeedLimitWarnings)
+        w.bool(6, showTrafficInOpenMap)
+        w.bool(7, showTrafficWhileNavigating)
+        w.bool(8, allowHighways)
+        w.bool(9, allowTollRoads)
+        w.bool(10, allowFerries)
+        w.bool(11, allowTunnels)
+        w.bool(12, allowUnpavedRoads)
+        w.bool(13, allowAutoTrains)
+        w.bool(14, allowHOVLanes)
+        w.bool(15, spokenCameraWarnings)
+        w.bool(16, phoneticTurnByTurn)
+    }
+}
+
+/// DriverProfilePreferencesUpdate / NavigationPreferencesUpdate (field 4 = the preferences, when sent).
+public struct PreferencesUpdate<P: ProtoEncodable>: ProtoEncodable {
+    public var status: RequestStatus
+    public var serialNumber: Int64
+    public var preferences: P?
+    public init(status: RequestStatus, serialNumber: Int64, preferences: P? = nil) {
+        self.status = status; self.serialNumber = serialNumber; self.preferences = preferences
+    }
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, status.rawValue)
+        w.int64(3, serialNumber)
+        w.message(4, preferences)
     }
 }
 
@@ -478,6 +648,8 @@ public enum HUDEvent {
     case sessionResponse(NavigationSessionResponse)
     case disconnectRequest
     case transmitLocation(TransmitLocation)
+    /// HUD asks for a data set; `type` says which (driver profile / navigation prefs / favorites / recents).
+    case serialRequest(type: MessageType, SerialRequest)
     case tripUpdate(TripUpdate)
     case other(type: Int32)
 }
@@ -508,6 +680,9 @@ public enum NavdyEvent {
         case .navigationSessionResponse: return .sessionResponse(try NavigationSessionResponse(serialized: payload))
         case .disconnectRequest: return .disconnectRequest
         case .transmitLocation: return .transmitLocation(try TransmitLocation(serialized: payload))
+        case .driverProfilePreferencesRequest, .navigationPreferencesRequest,
+             .favoriteDestinationsRequest, .recommendedDestinationsRequest:
+            return .serialRequest(type: type, try SerialRequest(serialized: payload))
         case .tripUpdate: return .tripUpdate(try TripUpdate(serialized: payload))
         default: return .other(type: typeRaw)
         }

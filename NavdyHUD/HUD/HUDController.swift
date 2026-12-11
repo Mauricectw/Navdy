@@ -302,6 +302,8 @@ final class HUDController: ObservableObject {
             hudRequestedLocation = wants
             log("← HUD \(wants ? "要求" : "不再需要")手機位置")
             updateNeedsPhoneLocation()
+        case .serialRequest(let type, let r):
+            onSerialRequest?(type, r.serialNumber)
         case .tripUpdate(let t):
             send(.tripUpdateAck, TripUpdateAck(tripNumber: t.tripNumber, sequenceNumber: t.sequenceNumber))
             lastTripUpdate = Date()
@@ -320,6 +322,12 @@ final class HUDController: ObservableObject {
     }
 
     // MARK: - Sending
+
+    /// Sends any message (used by HUDSync for preferences / destinations).
+    func sendMessage<M: ProtoEncodable>(_ type: MessageType, _ payload: M) { send(type, payload) }
+
+    /// Called when the HUD asks for a data set (driver profile, navigation prefs, favorites, recents).
+    var onSerialRequest: ((MessageType, Int64?) -> Void)?
 
     private func send<M: ProtoEncodable>(_ type: MessageType, _ payload: M) {
         guard case .connected = connection else {

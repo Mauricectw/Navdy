@@ -145,6 +145,13 @@ HUD 剛開機時自己的 GPS 還沒定位，這時送出路線會被拒絕（`s
 - 搜尋框下方列出最近三筆在 App 裡搜尋過的目的地，點一下直接導航（已有座標，不用再查）。
 - 「配對 HUD」「重新掃描」與通訊紀錄移到設定頁。
 
+## 八、時間同步、抵達自動結束、HUD 設定與最愛（v0.2.5–0.3.0）
+
+- **時間**：連上 HUD 後送出 `DateTimeConfiguration`（手機時間、時區 id 如 Asia/Taipei、12/24 小時制），之後每小時與 iOS 時間／時區改變時再送。HUD 沒有網路校時，不送的話右上角時間會錯。
+- **抵達自動結束**：HUD 回報 `ARRIVED` 後 5 秒自動送出停止導航（設定 → HUD 連線，可關閉）。
+- **HUD 設定**（原 Navdy App 的功能）：語言、公制／英制、自動開機、精簡顯示、最快／最短路線、依路況重新規劃、語音逐向導航、超速提醒、HUD 內建測速語音、避開高速公路／收費道路／隧道／渡輪／未鋪面道路。HUD 連線時用 `DriverProfilePreferencesRequest` / `NavigationPreferencesRequest` 帶序號詢問，App 依序號回 `VERSION_IS_CURRENT` 或新設定；連線中修改會立刻推送。
+- **HUD 最愛／建議目的地**：常用地點（台中／竹北／公司）回應 `FavoriteDestinationsRequest`，最近三筆搜尋回應 `RecommendedDestinationsRequest`，可以直接在 HUD 上用旋鈕選目的地。
+
 ## 尚未實作／已知限制
 
 - **`com.navdy.hud.proxy.v1` 網路代理**：HUD 透過手機上網（即時路況、線上搜尋）的功能還沒做。
