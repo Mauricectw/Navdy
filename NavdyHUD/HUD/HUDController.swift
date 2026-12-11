@@ -33,6 +33,7 @@ final class HUDController: ObservableObject {
     private let link = HUDLink()
     private var pingTimer: Timer?
     private var gpsTimer: Timer?
+    private var clockTimer: Timer?
     private var lastSent = Date.distantPast
     private var lastTripUpdate = Date.distantPast
     private var lastFixSent = Date.distantPast
@@ -53,6 +54,12 @@ final class HUDController: ObservableObject {
         link.onEvent = { [weak self] in self?.received($0) }
         link.start()
         gpsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkHudGPS() }
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.syncClock() }
+        for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.syncClock()
+            }
+        }
     }
 
     // MARK: - Actions
@@ -113,6 +120,39 @@ final class HUDController: ObservableObject {
         retryWork = nil
     }
 
+    // MARK: - Arrival / clock
+
+    /// Stop the HUD's navigation session a few seconds after it reports arrival (setting, default on).
+    var autoStopOnArrival: Bool {
+        get { UserDefaults.standard.object(forKey: "nav.autoStopOnArrival") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "nav.autoStopOnArrival"); objectWillChange.send() }
+    }
+    private var autoStopWork: DispatchWorkItem?
+
+    private func scheduleAutoStop() {
+        guard autoStopOnArrival, autoStopWork == nil else { return }
+        lastRouteStatus = "已抵達目的地，5 秒後自動結束導航"
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.autoStopWork = nil
+            guard self.isConnected, self.sessionState == .arrived else { return }
+            self.log("已抵達，自動結束導航")
+            self.stopNavigation()
+        }
+        autoStopWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    /// Sends the phone's time and time zone (the HUD has no network clock; without this it shows a
+    /// stale or UTC time). Sent after the handshake, hourly, and when iOS changes time or zone.
+    func syncClock() {
+        guard isConnected else { return }
+        let uses24h = !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "H").contains("a")
+        let cfg = DateTimeConfiguration.now(use24Hour: uses24h)
+        send(.dateTimeConfiguration, cfg)
+        log("→ 同步時間：\(TimeZone.current.identifier)，\(uses24h ? "24" : "12") 小時制")
+    }
+
     // MARK: - Phone GPS → HUD
 
     /// Called for every phone location fix; forwarded (≤ 1 Hz) only while the HUD needs it.
@@ -164,6 +204,8 @@ final class HUDController: ObservableObject {
     }
 
     func stopNavigation() {
+        autoStopWork?.cancel()
+        autoStopWork = nil
         cancelRouteRetry()
         pendingRoute = nil
         lastRouteStatus = "已送出停止…"
@@ -223,6 +265,7 @@ final class HUDController: ObservableObject {
         case .deviceInfo(let info):
             hudInfo = info
             log("← HUD：\(info.deviceName) 韌體 \(info.clientVersion) 協定 \(info.protocolVersion)")
+            syncClock()
         case .maneuver(let m):
             maneuver = m
             if let s = m.navigationState { sessionState = s }
@@ -246,6 +289,7 @@ final class HUDController: ObservableObject {
             if let label = s.label { activeLabel = label }
             if s.sessionState == .stopped || s.sessionState == .arrived { maneuver = nil }
             log("← 導航狀態：\(s.sessionState.map { "\($0)" } ?? "\(s.sessionStateRaw)")")
+            if s.sessionState == .arrived { scheduleAutoStop() }
         case .sessionResponse(let r):
             log("← 導航指令回應 status=\(r.statusRaw) \(r.statusDetail ?? "")")
             switch r.status {

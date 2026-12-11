@@ -60,6 +60,12 @@ final class EncodeTests: XCTestCase {
                        "1001aa063609dead2cd159d238401136e49f19c4415e401d0000a0402100000000004044402d0000b44235000058413880a2d8fca5344203677073")
     }
 
+    func testDateTimeConfiguration() {
+        let d = DateTimeConfiguration(timestamp: 1796900000000, timezone: "Asia/Taipei", format: .hour24)
+        XCTAssertEqual(NavdyEvent.encode(.dateTimeConfiguration, d).hex,
+                       "1023ba08160880a2d8fca534120b417369612f5461697065691801")
+    }
+
     func testTripUpdateAck() {
         XCTAssertEqual(NavdyEvent.encode(.tripUpdateAck, TripUpdateAck(tripNumber: 1796900000123, sequenceNumber: 42)).hex,
                        "1053ba0b0908fba2d8fca534102a")

@@ -14,6 +14,7 @@ public enum MessageType: Int32 {
     case navigationSessionStatusEvent = 13
     case connectionStateChange = 22
     case deviceInfo = 27
+    case dateTimeConfiguration = 35
     case ping = 40
     case transmitLocation = 52
     case disconnectRequest = 53
@@ -103,6 +104,31 @@ public struct LocationFixMessage: ProtoEncodable {
         if let speed { w.float(6, speed) }
         if let timestamp { w.int64(7, timestamp) }
         w.string(8, provider)
+    }
+}
+
+/// navdy.SettingsPkg.DateTimeConfiguration — sets the HUD clock (it has no network time of its own).
+/// `timezone` is a tz database id such as "Asia/Taipei", as Java's TimeZone expects.
+public struct DateTimeConfiguration: ProtoEncodable {
+    public enum Clock: Int32 { case hour24 = 1, hour12 = 2 }
+    /// Unix time in milliseconds.
+    public var timestamp: Int64
+    public var timezone: String
+    public var format: Clock?
+
+    public init(timestamp: Int64, timezone: String, format: Clock? = nil) {
+        self.timestamp = timestamp; self.timezone = timezone; self.format = format
+    }
+
+    public static func now(timeZone: TimeZone = .current, use24Hour: Bool = true) -> DateTimeConfiguration {
+        DateTimeConfiguration(timestamp: Int64(Date().timeIntervalSince1970 * 1000),
+                              timezone: timeZone.identifier, format: use24Hour ? .hour24 : .hour12)
+    }
+
+    public func encode(to w: inout ProtoWriter) {
+        w.int64(1, timestamp)
+        w.string(2, timezone)
+        if let format { w.int32(3, format.rawValue) }
     }
 }
 

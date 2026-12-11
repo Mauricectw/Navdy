@@ -20,6 +20,9 @@ struct SettingsView: View {
                 Section("HUD 連線") {
                     Button("配對 HUD（第一次使用）") { hud.pair() }
                     Button("重新掃描") { hud.rescan() }
+                    Toggle("抵達目的地後自動結束導航", isOn: Binding(get: { hud.autoStopOnArrival },
+                                                         set: { hud.autoStopOnArrival = $0 }))
+                    Button("同步 HUD 時間") { hud.syncClock() }.disabled(!hud.isConnected)
                 }
 
                 Section {
