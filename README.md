@@ -152,6 +152,13 @@ HUD 剛開機時自己的 GPS 還沒定位，這時送出路線會被拒絕（`s
 - **HUD 設定**（原 Navdy App 的功能）：語言、公制／英制、自動開機、精簡顯示、最快／最短路線、依路況重新規劃、語音逐向導航、超速提醒、HUD 內建測速語音、避開高速公路／收費道路／隧道／渡輪／未鋪面道路。HUD 連線時用 `DriverProfilePreferencesRequest` / `NavigationPreferencesRequest` 帶序號詢問，App 依序號回 `VERSION_IS_CURRENT` 或新設定；連線中修改會立刻推送。
 - **HUD 最愛／建議目的地**：常用地點（台中／竹北／公司）回應 `FavoriteDestinationsRequest`，最近三筆搜尋回應 `RecommendedDestinationsRequest`，可以直接在 HUD 上用旋鈕選目的地。
 
+## 九、遙控旋鈕（v0.3.1）
+
+主畫面「連線」區的「遙控旋鈕」：手機變成 Navdy Dial。
+- 轉動外圈（每 24° 一格，有震動回饋）＝旋鈕左／右轉；點中間＝按下；按住 0.6 秒＝長按；另有雙擊（地圖↔儀表）、四擊（亮度）按鈕。
+- 送出 `InputPkg.DialSimulationEvent`（類型 60），HUD 韌體 `DialSimulatorMessagesHandler` 轉成與實體旋鈕相同的按鍵；3098 起手機遙控也能略過旋鈕配對畫面。
+- 快捷鍵用 `UiPkg.ShowScreen`（類型 15）直接切到主選單、返回、地圖、儀表板、最愛地點、建議地點、音樂、亮度、HUD 設定、旋鈕配對。
+
 ## 尚未實作／已知限制
 
 - **`com.navdy.hud.proxy.v1` 網路代理**：HUD 透過手機上網（即時路況、線上搜尋）的功能還沒做。

@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSettings = false
+    @State private var showDial = false
 
     var body: some View {
         NavigationStack {
@@ -27,6 +28,7 @@ struct ContentView: View {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
             }
+            .sheet(isPresented: $showDial) { DialView().environmentObject(hud) }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(hud)
@@ -52,6 +54,9 @@ struct ContentView: View {
                 Label(name, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 if let info = hud.hudInfo {
                     LabeledContent("HUD 韌體", value: info.clientVersion)
+                }
+                Button { showDial = true } label: {
+                    Label("遙控旋鈕", systemImage: "dial.low")
                 }
                 LabeledContent("HUD 定位", value: hud.sendingPhoneLocation ? "使用手機 GPS"
                                : hud.hudHasGPS ? "HUD GPS 已定位" : "等待定位…")

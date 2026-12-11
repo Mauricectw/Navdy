@@ -12,12 +12,14 @@ public enum MessageType: Int32 {
     case navigationSessionRequest = 11
     case navigationSessionResponse = 12
     case navigationSessionStatusEvent = 13
+    case showScreen = 15
     case connectionStateChange = 22
     case deviceInfo = 27
     case dateTimeConfiguration = 35
     case driverProfilePreferencesRequest = 50
     case driverProfilePreferencesUpdate = 51
     case navigationPreferencesRequest = 58
+    case dialSimulationEvent = 60
     case navigationPreferencesUpdate = 59
     case favoriteDestinationsRequest = 66
     case favoriteDestinationsUpdate = 67
@@ -138,6 +140,31 @@ public struct DateTimeConfiguration: ProtoEncodable {
         w.string(2, timezone)
         if let format { w.int32(3, format.rawValue) }
     }
+}
+
+// MARK: - Remote control (virtual Navdy Dial)
+
+/// navdy.InputPkg.DialSimulationEvent — the HUD turns it into the same key events as the real dial
+/// (DialSimulatorMessagesHandler: left/right = arrow keys, click = enter, long click = long enter).
+public struct DialSimulationEvent: ProtoEncodable {
+    public enum Action: Int32 { case click = 1, longClick = 2, leftTurn = 3, rightTurn = 4 }
+    public var action: Action
+    public init(_ action: Action) { self.action = action }
+    public func encode(to w: inout ProtoWriter) { w.int32(1, action.rawValue) }
+}
+
+/// navdy.UiPkg.ShowScreen — jump the HUD to a screen.
+public struct ShowScreen: ProtoEncodable {
+    public enum Screen: Int32 {
+        case dashboard = 1, turnByTurn = 2, hybridMap = 3, mediaBrowser = 4, menu = 5, notification = 6
+        case music = 8, voiceControl = 9, recentCalls = 10, back = 11, contextMenu = 12, options = 14
+        case places = 15, favoriteContacts = 18, favoritePlaces = 19, brightness = 20, recommendedPlaces = 21
+        case dialPairing = 26, settings = 27, autoBrightness = 28, home = 32, systemInfo = 40, mainMenu = 41
+        case destinationPicker = 42, musicDetails = 43
+    }
+    public var screen: Screen
+    public init(_ screen: Screen) { self.screen = screen }
+    public func encode(to w: inout ProtoWriter) { w.int32(1, screen.rawValue) }
 }
 
 // MARK: - Preferences / destinations sync

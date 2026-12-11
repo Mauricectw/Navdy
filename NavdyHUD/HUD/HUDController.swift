@@ -323,6 +323,19 @@ final class HUDController: ObservableObject {
 
     // MARK: - Sending
 
+    // MARK: - Virtual dial
+
+    func dial(_ action: DialSimulationEvent.Action) {
+        guard isConnected else { return }
+        send(.dialSimulationEvent, DialSimulationEvent(action))
+    }
+
+    func show(_ screen: ShowScreen.Screen) {
+        guard isConnected else { return }
+        send(.showScreen, ShowScreen(screen))
+        log("→ HUD 切換畫面：\(screen)")
+    }
+
     /// Sends any message (used by HUDSync for preferences / destinations).
     func sendMessage<M: ProtoEncodable>(_ type: MessageType, _ payload: M) { send(type, payload) }
 

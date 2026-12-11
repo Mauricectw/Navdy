@@ -96,6 +96,12 @@ final class EncodeTests: XCTestCase {
         XCTAssertEqual(r.serialNumber, 5)
     }
 
+    func testDialSimulation() {
+        XCTAssertEqual(NavdyEvent.encode(.dialSimulationEvent, DialSimulationEvent(.rightTurn)).hex, "103c820a020804")
+        XCTAssertEqual(NavdyEvent.encode(.dialSimulationEvent, DialSimulationEvent(.longClick)).hex, "103c820a020802")
+        XCTAssertEqual(NavdyEvent.encode(.showScreen, ShowScreen(.mainMenu)).hex, "100f9a07020829")
+    }
+
     func testTripUpdateAck() {
         XCTAssertEqual(NavdyEvent.encode(.tripUpdateAck, TripUpdateAck(tripNumber: 1796900000123, sequenceNumber: 42)).hex,
                        "1053ba0b0908fba2d8fca534102a")
