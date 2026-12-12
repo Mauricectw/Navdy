@@ -9,6 +9,7 @@ struct SettingsView: View {
     @EnvironmentObject private var search: PlaceSearch
     @EnvironmentObject private var quickPlaces: QuickPlaces
     @EnvironmentObject private var hudPrefs: HUDPreferences
+    @EnvironmentObject private var walkAway: WalkAwayMonitor
     @EnvironmentObject private var speedCams: SpeedCamMonitor
     @State private var showImporter = false
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +26,20 @@ struct SettingsView: View {
                     Toggle("抵達目的地後自動結束導航", isOn: Binding(get: { hud.autoStopOnArrival },
                                                          set: { hud.autoStopOnArrival = $0 }))
                     Button("同步 HUD 時間") { hud.syncClock() }.disabled(!hud.isConnected)
+                }
+
+                Section {
+                    Toggle("下車步行時讓 HUD 關機", isOn: $walkAway.enabled)
+                        .disabled(!walkAway.available)
+                    if walkAway.enabled && hud.isConnected {
+                        LabeledContent("目前偵測", value: walkAway.lastActivity)
+                    }
+                    Button("讓 HUD 立即關機", role: .destructive) { walkAway.shutdownNow() }
+                        .disabled(!hud.isConnected)
+                } header: {
+                    Text("HUD 電源")
+                } footer: {
+                    Text("HUD 原本靠 OBD 判斷熄火，有些車判斷不出來就不會關機。開啟後，手機偵測到你開車後下車走路，會通知 HUD 提早關機（和原本 Navdy App 相同的做法）。第一次使用 iOS 會詢問「動作與健身」權限，請允許。")
                 }
 
                 Section {

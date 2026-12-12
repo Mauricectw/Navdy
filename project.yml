@@ -11,7 +11,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.1"
+    MARKETING_VERSION: "0.3.2"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   NavdyHUD:
@@ -44,6 +44,7 @@ targets:
         UIBackgroundModes: [external-accessory, location, audio]
         NSLocationWhenInUseUsageDescription: 用來優先搜尋你附近的目的地，以及在接近測速照相時提醒你。
         NSLocationAlwaysAndWhenInUseUsageDescription: 行車時在背景持續定位，接近測速照相時提醒你。
+        NSMotionUsageDescription: 偵測你停車後下車步行，通知 HUD 自動關機省電。
         NSBluetoothAlwaysUsageDescription: 用來連接 Navdy HUD。
     settings:
       base:

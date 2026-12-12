@@ -323,6 +323,15 @@ final class HUDController: ObservableObject {
 
     // MARK: - Sending
 
+    // MARK: - Power
+
+    /// Ask the HUD to power down now (driver walked away / manual).
+    func accelerateShutdown(_ reason: AccelerateShutdown.Reason) {
+        guard isConnected else { return }
+        send(.accelerateShutdown, AccelerateShutdown(reason))
+        log("→ 通知 HUD 提早關機（\(reason)）")
+    }
+
     // MARK: - Virtual dial
 
     func dial(_ action: DialSimulationEvent.Action) {

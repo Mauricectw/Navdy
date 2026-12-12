@@ -31,6 +31,8 @@ public enum MessageType: Int32 {
     case getNavigationSessionState = 55
     case navigationRouteStatus = 88
     case tripUpdate = 82
+    /// Missing from the reconstructed enum; NavdyEvent payload field 229 = type 129.
+    case accelerateShutdown = 129
     case tripUpdateAck = 83
     case navigationRouteCancelRequest = 89
     case glanceEvent = 107
@@ -140,6 +142,18 @@ public struct DateTimeConfiguration: ProtoEncodable {
         w.string(2, timezone)
         if let format { w.int32(3, format.rawValue) }
     }
+}
+
+// MARK: - Power
+
+/// navdy.HudcontrolPkg.AccelerateShutdown — tells the HUD the driver has left (the original app sent
+/// it when the phone detected walking or lost the car's Bluetooth), so it powers down now instead of
+/// waiting for its own engine-off detection.
+public struct AccelerateShutdown: ProtoEncodable {
+    public enum Reason: Int32 { case unknown = 1, hfpDisconnect = 2, walking = 3 }
+    public var reason: Reason
+    public init(_ reason: Reason) { self.reason = reason }
+    public func encode(to w: inout ProtoWriter) { w.int32(1, reason.rawValue) }
 }
 
 // MARK: - Remote control (virtual Navdy Dial)

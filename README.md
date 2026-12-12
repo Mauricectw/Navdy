@@ -159,6 +159,12 @@ HUD 剛開機時自己的 GPS 還沒定位，這時送出路線會被拒絕（`s
 - 送出 `InputPkg.DialSimulationEvent`（類型 60），HUD 韌體 `DialSimulatorMessagesHandler` 轉成與實體旋鈕相同的按鍵；3098 起手機遙控也能略過旋鈕配對畫面。
 - 快捷鍵用 `UiPkg.ShowScreen`（類型 15）直接切到主選單、返回、地圖、儀表板、最愛地點、建議地點、音樂、亮度、HUD 設定、旋鈕配對。
 
+## 十、熄火後自動關機（v0.3.2）
+
+HUD 平常靠 OBD（轉速、電壓）判斷熄火後自己關機，有些車判斷不出來，HUD 就一直開著耗電。原本的 Navdy App 另有一招：手機偵測到「開車後下車步行」就送 `HudcontrolPkg.AccelerateShutdown`（類型 129，原因 WALKING）叫 HUD 提早關機。
+
+App 用 Core Motion 的活動偵測做同樣的事：開車（automotive）後 20 分鐘內出現信心度中以上的步行，就通知 HUD 關機，每趟只送一次。設定 → HUD 電源可關閉，另有「讓 HUD 立即關機」按鈕。
+
 ## 尚未實作／已知限制
 
 - **`com.navdy.hud.proxy.v1` 網路代理**：HUD 透過手機上網（即時路況、線上搜尋）的功能還沒做。

@@ -102,6 +102,11 @@ final class EncodeTests: XCTestCase {
         XCTAssertEqual(NavdyEvent.encode(.showScreen, ShowScreen(.mainMenu)).hex, "100f9a07020829")
     }
 
+    /// Type 129 isn't in Proto/navdy.proto's enum; bytes worked out from the payload field (229).
+    func testAccelerateShutdown() {
+        XCTAssertEqual(NavdyEvent.encode(.accelerateShutdown, AccelerateShutdown(.walking)).hex, "108101aa0e020803")
+    }
+
     func testTripUpdateAck() {
         XCTAssertEqual(NavdyEvent.encode(.tripUpdateAck, TripUpdateAck(tripNumber: 1796900000123, sequenceNumber: 42)).hex,
                        "1053ba0b0908fba2d8fca534102a")
