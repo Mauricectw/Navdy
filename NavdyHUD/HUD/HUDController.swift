@@ -24,6 +24,9 @@ final class HUDController: ObservableObject {
     @Published private(set) var activeLabel: String?
     @Published private(set) var lastRouteStatus: String?
     @Published private(set) var logLines: [String] = []
+    /// Pulling the HUD's own diagnostic log bundle (logcat + screenshot) over the link.
+    @Published private(set) var hudLogStatus: String?
+    @Published private(set) var hudLogFile: URL?
     /// The HUD's own GPS has a fix (it sends TripUpdate about once a second while it does).
     @Published private(set) var hudHasGPS = false
     /// The phone should feed its position to the HUD: connected and the HUD has no fix or asked for it.
@@ -313,6 +316,10 @@ final class HUDController: ObservableObject {
                 updateNeedsPhoneLocation()
                 retryRouteNow()
             }
+        case .fileTransferResponse(let r):
+            onFileTransferResponse(r)
+        case .fileTransferData(let d):
+            onFileTransferData(d)
         case .disconnectRequest:
             log("← HUD 要求斷線")
         case .other(let type):
@@ -322,6 +329,77 @@ final class HUDController: ObservableObject {
     }
 
     // MARK: - Sending
+
+    // MARK: - HUD diagnostic logs
+
+    private var logTransferId: Int32?
+    private var logBuffer = Data()
+    private var logFileName = "hud_log.zip"
+    private var logTimeout: DispatchWorkItem?
+
+    /// Ask the HUD to zip its logs (logcat, environment, screenshot) and send them to the phone.
+    func requestHudLogs() {
+        guard isConnected else { hudLogStatus = "HUD 未連線"; return }
+        logTransferId = nil
+        logBuffer = Data()
+        hudLogFile = nil
+        hudLogStatus = "HUD 正在打包紀錄…（約 10–30 秒）"
+        send(.fileTransferRequest, FileTransferRequest(fileType: .logs, supportsAcks: true))
+        log("→ 要求 HUD 傳送系統紀錄")
+        armLogTimeout()
+    }
+
+    private func armLogTimeout() {
+        logTimeout?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.hudLogFile == nil, self.hudLogStatus != nil else { return }
+            self.hudLogStatus = "HUD 沒有回應（已收到 \(self.logBuffer.count / 1024) KB）"
+            self.log("HUD 系統紀錄傳輸逾時")
+            self.logTransferId = nil
+        }
+        logTimeout = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: w)
+    }
+
+    private func onFileTransferResponse(_ r: FileTransferResponse) {
+        guard r.fileTypeRaw == FileType.logs.rawValue else { return }
+        guard r.success, let id = r.transferId else {
+            hudLogStatus = "HUD 拒絕傳送紀錄（錯誤碼 \(r.errorRaw.map(String.init) ?? "?")）"
+            log("← HUD 拒絕傳送紀錄 error=\(r.errorRaw.map(String.init) ?? "?")")
+            logTimeout?.cancel()
+            return
+        }
+        logTransferId = id
+        if let name = r.destinationFileName, !name.isEmpty { logFileName = name }
+        hudLogStatus = "接收中…"
+        log("← HUD 開始傳送紀錄 \(logFileName)")
+        armLogTimeout()
+    }
+
+    private func onFileTransferData(_ d: FileTransferData) {
+        guard let id = logTransferId, d.transferId == id else { return }
+        logBuffer.append(d.dataBytes)
+        send(.fileTransferStatus, FileTransferStatus(transferId: id, success: true,
+                                                      totalBytesTransferred: Int64(logBuffer.count),
+                                                      chunkIndex: d.chunkIndex, transferComplete: d.lastChunk))
+        hudLogStatus = "接收中… \(logBuffer.count / 1024) KB"
+        armLogTimeout()
+        guard d.lastChunk else { return }
+        logTimeout?.cancel()
+        logTransferId = nil
+        do {
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("HUDLogs", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent(logFileName)
+            try logBuffer.write(to: url)
+            hudLogFile = url
+            hudLogStatus = "已取得 \(logFileName)（\(logBuffer.count / 1024) KB）"
+            log("← HUD 系統紀錄已存檔 \(logFileName) \(logBuffer.count) bytes")
+        } catch {
+            hudLogStatus = "存檔失敗：\(error.localizedDescription)"
+        }
+    }
 
     // MARK: - Power
 

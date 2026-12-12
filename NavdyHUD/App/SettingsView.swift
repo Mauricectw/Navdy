@@ -106,8 +106,18 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("通訊紀錄（\(hud.logLines.count)）") { LogView().environmentObject(hud) }
                     Button("複製全部紀錄") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
+                    Button("取得 HUD 系統紀錄") { hud.requestHudLogs() }
+                        .disabled(!hud.isConnected)
+                    if let status = hud.hudLogStatus {
+                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let file = hud.hudLogFile {
+                        ShareLink(item: file) { Label("分享 HUD 系統紀錄", systemImage: "square.and.arrow.up") }
+                    }
                 } header: {
                     Text("紀錄")
+                } footer: {
+                    Text("「取得 HUD 系統紀錄」會請 HUD 打包它自己的系統紀錄和目前畫面截圖傳到手機，用來查 HUD 端的問題。")
                 }
 
                 Section {

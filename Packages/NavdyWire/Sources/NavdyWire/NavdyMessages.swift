@@ -16,6 +16,10 @@ public enum MessageType: Int32 {
     case connectionStateChange = 22
     case deviceInfo = 27
     case dateTimeConfiguration = 35
+    case fileTransferResponse = 36
+    case fileTransferRequest = 37
+    case fileTransferData = 38
+    case fileTransferStatus = 39
     case driverProfilePreferencesRequest = 50
     case driverProfilePreferencesUpdate = 51
     case navigationPreferencesRequest = 58
@@ -676,6 +680,85 @@ public struct GlanceEvent: ProtoEncodable {
     }
 }
 
+// MARK: - File transfer (pulling the HUD's diagnostic log bundle)
+//
+// Phone sends FileTransferRequest{file_type = LOGS, supports_acks = true}. The HUD zips its logcat,
+// environment info and a screenshot (PathManager.getFileToSend), answers FileTransferResponse, then sends
+// FileTransferData chunks. With acks, each chunk waits for a FileTransferStatus from the phone.
+
+public enum FileType: Int32 { case ota = 1, logs = 2, perfTest = 3 }
+
+public struct FileTransferRequest: ProtoEncodable {
+    public var fileType: FileType
+    public var supportsAcks: Bool
+    public init(fileType: FileType, supportsAcks: Bool = true) { self.fileType = fileType; self.supportsAcks = supportsAcks }
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, fileType.rawValue)
+        w.bool(8, supportsAcks)
+    }
+}
+
+public struct FileTransferResponse: ProtoDecodable {
+    public var transferId: Int32?
+    public var success = false
+    public var maxChunkSize: Int32?
+    public var errorRaw: Int32?
+    public var fileTypeRaw: Int32?
+    public var destinationFileName: String?
+    public var supportsAcks: Bool?
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) {
+            switch f.number {
+            case 1: transferId = f.value.int32
+            case 4: success = f.value.bool ?? false
+            case 5: maxChunkSize = f.value.int32
+            case 6: errorRaw = f.value.int32
+            case 7: fileTypeRaw = f.value.int32
+            case 8: destinationFileName = f.value.string
+            case 9: supportsAcks = f.value.bool
+            default: break
+            }
+        }
+    }
+}
+
+public struct FileTransferData: ProtoDecodable {
+    public var transferId: Int32 = 0
+    public var chunkIndex: Int32 = 0
+    public var dataBytes = Data()
+    public var lastChunk = false
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) {
+            switch f.number {
+            case 1: transferId = f.value.int32 ?? 0
+            case 2: chunkIndex = f.value.int32 ?? 0
+            case 3: dataBytes = f.value.data ?? Data()
+            case 4: lastChunk = f.value.bool ?? false
+            default: break
+            }
+        }
+    }
+}
+
+public struct FileTransferStatus: ProtoEncodable {
+    public var transferId: Int32
+    public var success: Bool
+    public var totalBytesTransferred: Int64
+    public var chunkIndex: Int32
+    public var transferComplete: Bool
+    public init(transferId: Int32, success: Bool, totalBytesTransferred: Int64, chunkIndex: Int32, transferComplete: Bool) {
+        self.transferId = transferId; self.success = success; self.totalBytesTransferred = totalBytesTransferred
+        self.chunkIndex = chunkIndex; self.transferComplete = transferComplete
+    }
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, transferId)
+        w.bool(2, success)
+        w.int64(3, totalBytesTransferred)
+        w.int32(5, chunkIndex)
+        w.bool(6, transferComplete)
+    }
+}
+
 // MARK: - Envelope
 
 /// A decoded event from the HUD.
@@ -692,6 +775,8 @@ public enum HUDEvent {
     /// HUD asks for a data set; `type` says which (driver profile / navigation prefs / favorites / recents).
     case serialRequest(type: MessageType, SerialRequest)
     case tripUpdate(TripUpdate)
+    case fileTransferResponse(FileTransferResponse)
+    case fileTransferData(FileTransferData)
     case other(type: Int32)
 }
 
@@ -725,6 +810,8 @@ public enum NavdyEvent {
              .favoriteDestinationsRequest, .recommendedDestinationsRequest:
             return .serialRequest(type: type, try SerialRequest(serialized: payload))
         case .tripUpdate: return .tripUpdate(try TripUpdate(serialized: payload))
+        case .fileTransferResponse: return .fileTransferResponse(try FileTransferResponse(serialized: payload))
+        case .fileTransferData: return .fileTransferData(try FileTransferData(serialized: payload))
         default: return .other(type: typeRaw)
         }
     }

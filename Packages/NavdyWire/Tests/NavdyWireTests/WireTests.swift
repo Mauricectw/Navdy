@@ -203,4 +203,18 @@ final class FramingTests: XCTestCase {
         var d = Deframer()
         XCTAssertThrowsError(try d.append(Data([0x0A, 1, 0, 0, 0, 0])))
     }
+
+    func testFileTransfer() throws {
+        XCTAssertEqual(NavdyEvent.encode(.fileTransferRequest, FileTransferRequest(fileType: .logs)).hex, "1025ca080408024001")
+        XCTAssertEqual(NavdyEvent.encode(.fileTransferStatus,
+                                         FileTransferStatus(transferId: 5, success: true, totalBytesTransferred: 1000,
+                                                            chunkIndex: 2, transferComplete: false)).hex,
+                       "1027da080b0805100118e80728023000")
+        // FileTransferData{transferId 5, chunkIndex 0, dataBytes "AB", lastChunk true} as type 38 / field 138
+        let data = Data([0x10, 0x26, 0xd2, 0x08, 0x0a, 0x08, 0x05, 0x10, 0x00, 0x1a, 0x02, 0x41, 0x42, 0x20, 0x01])
+        guard case .fileTransferData(let d) = try NavdyEvent.decode(data) else { return XCTFail("not data") }
+        XCTAssertEqual(d.transferId, 5)
+        XCTAssertEqual(d.dataBytes, Data("AB".utf8))
+        XCTAssertTrue(d.lastChunk)
+    }
 }
