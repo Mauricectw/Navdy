@@ -133,6 +133,18 @@ final class AlerterTests: XCTestCase {
         XCTAssertNotNil(a.update(fix(metersNorthOfCamera: 500, course: 180, kmh: 60)))
     }
 
+    func testIgnoresCameraOnSlowerParallelRoad() {
+        let a = SpeedCamAlerter(cameras: [cam])   // limit 50
+        XCTAssertNil(a.update(fix(metersNorthOfCamera: 800, course: 180, kmh: 102)))
+        XCTAssertNil(a.update(fix(metersNorthOfCamera: 150, course: 180, kmh: 102)))
+    }
+
+    func testNoOverspeedAtTheLimit() {
+        let a = SpeedCamAlerter(cameras: [cam])   // limit 50
+        XCTAssertEqual(a.update(fix(metersNorthOfCamera: 500, course: 180, kmh: 52))?.kind, .approaching)
+        XCTAssertNil(a.update(fix(metersNorthOfCamera: 150, course: 180, kmh: 52)))
+    }
+
     func testText() {
         let alert = SpeedCamAlert(kind: .approaching, camera: cam, distance: 480, speedKmh: 60)
         XCTAssertEqual(SpeedCamText.title(alert), "測速照相 限速 50")

@@ -168,7 +168,7 @@ final class HUDController: ObservableObject {
     }
 
     private func checkHudGPS() {
-        if hudHasGPS, Date().timeIntervalSince(lastTripUpdate) > 6 {
+        if hudHasGPS, Date().timeIntervalSince(lastTripUpdate) > 30 {
             hudHasGPS = false
             log("HUD GPS 訊號中斷")
         }
@@ -337,6 +337,7 @@ final class HUDController: ObservableObject {
     func dial(_ action: DialSimulationEvent.Action) {
         guard isConnected else { return }
         send(.dialSimulationEvent, DialSimulationEvent(action))
+        log("→ 旋鈕：\(action)")
     }
 
     func show(_ screen: ShowScreen.Screen) {

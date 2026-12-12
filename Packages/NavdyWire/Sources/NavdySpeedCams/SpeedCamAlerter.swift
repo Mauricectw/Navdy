@@ -60,7 +60,11 @@ public final class SpeedCamAlerter {
     public var maxWarnDistance: Double = 1000
     public var fixedWarnDistance: Double?
     public var overspeedDistance: Double = 200
-    public var overspeedMarginKmh: Double = 0
+    /// GPS speed reads a little high; only call it speeding above limit + margin.
+    public var overspeedMarginKmh: Double = 3
+    /// Going this much faster than a camera's limit almost always means it's on a different, slower road
+    /// next to ours (e.g. 台13線 beside 國道一號), so it is skipped.
+    public var otherRoadMarginKmh: Double = 40
     public var rearmDistance: Double = 1500
 
     public private(set) var cameras: [SpeedCamera] = []
@@ -127,9 +131,11 @@ public final class SpeedCamAlerter {
             let tolerance = d < 60 ? 90 : aheadToleranceDeg
             guard Geo.angleDiff(bearing, fix.course) <= tolerance else { continue }
             if let h = cam.enforcedHeading, Geo.angleDiff(h, fix.course) > directionToleranceDeg { continue }
+            if let limit = cam.speedLimit, kmh > Double(limit) + otherRoadMarginKmh { continue }
 
             if !warned.contains(cam.id) {
                 warned.insert(cam.id)
+                if d < 50 { continue }   // first noticed when already there (GPS gap): too late to help
                 return SpeedCamAlert(kind: .approaching, camera: cam, distance: d, speedKmh: kmh)
             }
             if d <= overspeedDistance, !overspeedWarned.contains(cam.id),
