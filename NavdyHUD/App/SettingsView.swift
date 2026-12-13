@@ -106,6 +106,8 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("通訊紀錄（\(hud.logLines.count)）") { LogView().environmentObject(hud) }
                     Button("複製全部紀錄") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
+                    Button("HUD 診斷快照") { hud.diagnosticSnapshot() }
+                        .disabled(!hud.isConnected)
                     Button("取得 HUD 系統紀錄") { hud.requestHudLogs() }
                         .disabled(!hud.isConnected)
                     if let status = hud.hudLogStatus {

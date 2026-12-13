@@ -401,6 +401,21 @@ final class HUDController: ObservableObject {
         }
     }
 
+    // MARK: - HUD snapshot (diagnostics)
+
+    /// One click (so the HUD logs `updateScreen … animRunning[…]`), then a burst of clicks: five or more
+    /// quick clicks make the HUD dump its logcat + screenshot to /maps/snapshot (readable over USB as F:\snapshot).
+    func diagnosticSnapshot() {
+        guard isConnected else { return }
+        log("→ 診斷：單擊一次，3 秒後連按 6 下讓 HUD 存快照")
+        send(.dialSimulationEvent, DialSimulationEvent(.click))
+        for i in 0..<6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(i) * 0.12) { [weak self] in
+                self?.send(.dialSimulationEvent, DialSimulationEvent(.click))
+            }
+        }
+    }
+
     // MARK: - Power
 
     /// Ask the HUD to power down now (driver walked away / manual).
