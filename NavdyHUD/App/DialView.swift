@@ -6,7 +6,8 @@ import UIKit
 /// plus one-tap shortcuts to HUD screens (ShowScreen).
 ///
 /// Real dial reference: turn = move through menus / zoom, click = select (on the map: open menu),
-/// double click = map ↔ dashboard, 4 clicks = brightness, long press = voice / place search.
+/// (Main.executeMultipleKeyEvent) 2 clicks = music / call card, 3 clicks = map ↔ dashboard, 4 clicks = brightness,
+/// 5+ clicks = HUD snapshot; long press = voice / place search.
 struct DialView: View {
     @EnvironmentObject private var hud: HUDController
     @Environment(\.dismiss) private var dismiss
@@ -32,7 +33,7 @@ struct DialView: View {
                     dial
                     HStack(spacing: 12) {
                         stepButton("chevron.left", "左轉") { turn(.leftTurn) }
-                        actionButton("雙擊", "地圖／儀表") { clicks(2) }
+                        actionButton("三擊", "地圖／儀表") { clicks(3) }
                         actionButton("四擊", "亮度") { clicks(4) }
                         stepButton("chevron.right", "右轉") { turn(.rightTurn) }
                     }
@@ -116,12 +117,8 @@ struct DialView: View {
         ("返回", "arrow.uturn.backward", .back),
         ("地圖", "map", .hybridMap),
         ("儀表板", "gauge.with.dots.needle.50percent", .dashboard),
-        ("最愛地點", "star", .favoritePlaces),
-        ("建議地點", "clock.arrow.circlepath", .recommendedPlaces),
         ("音樂", "music.note", .music),
         ("亮度", "sun.max", .brightness),
-        ("HUD 設定", "gearshape", .settings),
-        ("旋鈕配對", "dial.low", .dialPairing),
     ]
 
     private var shortcuts: some View {
@@ -178,7 +175,7 @@ struct DialView: View {
         hud.dial(.longClick)
     }
 
-    /// Several clicks in quick succession, as the HUD counts them (double = map/dash, 4 = brightness).
+    /// Several clicks in quick succession, as the HUD counts them (3 = map/dash, 4 = brightness).
     private func clicks(_ n: Int) {
         thump.impactOccurred()
         for i in 0..<n {

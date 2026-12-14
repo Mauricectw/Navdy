@@ -433,8 +433,18 @@ final class HUDController: ObservableObject {
         log("→ 旋鈕：\(action)")
     }
 
+    /// Screens the HUD firmware actually switches to. Anything else (favorite/recommended places, settings,
+    /// dial pairing…) has no screen behind it in Main.updateScreen: it sets animationRunning = true and never
+    /// clears it, after which every screen change — menus, notifications, even the engine-off shutdown
+    /// prompt — is queued forever until the HUD reboots. Never send those.
+    static let safeScreens: Set<ShowScreen.Screen> = [.mainMenu, .back, .hybridMap, .dashboard, .music, .brightness]
+
     func show(_ screen: ShowScreen.Screen) {
         guard isConnected else { return }
+        guard Self.safeScreens.contains(screen) else {
+            log("略過 HUD 切換畫面 \(screen)（會讓 HUD 畫面卡住）")
+            return
+        }
         send(.showScreen, ShowScreen(screen))
         log("→ HUD 切換畫面：\(screen)")
     }
