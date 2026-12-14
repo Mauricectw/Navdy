@@ -32,6 +32,11 @@ final class HUDController: ObservableObject {
     /// The phone should feed its position to the HUD: connected and the HUD has no fix or asked for it.
     @Published private(set) var needsPhoneLocation = false
     @Published private(set) var sendingPhoneLocation = false
+    /// OBD adapter status reported by the HUD (ObdStatusResponse).
+    @Published private(set) var obdStatus: ObdStatusResponse?
+
+    /// Voice prompts the HUD asks the phone to speak.
+    let speaker = HUDSpeaker()
 
     private let link = HUDLink()
     private var pingTimer: Timer?
@@ -56,6 +61,14 @@ final class HUDController: ObservableObject {
         link.onStateChange = { [weak self] in self?.linkStateChanged($0) }
         link.onEvent = { [weak self] in self?.received($0) }
         link.start()
+        speaker.sendStatus = { [weak self] in self?.send(.speechRequestStatus, $0) }
+        speaker.log = { [weak self] in self?.log($0) }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.sendBattery()
+            }
+        }
         gpsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkHudGPS() }
         clockTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.syncClock() }
         for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
@@ -232,6 +245,8 @@ final class HUDController: ObservableObject {
         switch state {
         case .waitingForAccessory:
             connection = .searching
+            lastBattery = nil
+            obdStatus = nil
             hudInfo = nil
             maneuver = nil
             pingTimer?.invalidate(); pingTimer = nil
@@ -248,6 +263,8 @@ final class HUDController: ObservableObject {
             connection = .connected(name)
             sendDeviceInfo()
             send(.getNavigationSessionState, EmptyMessage())
+            sendBattery()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.requestObdStatus() }
             pingTimer?.invalidate()
             pingTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
                 self?.pingIfIdle()
@@ -316,6 +333,17 @@ final class HUDController: ObservableObject {
                 updateNeedsPhoneLocation()
                 retryRouteNow()
             }
+        case .speech(let r):
+            speaker.handle(r)
+        case .cancelSpeech(let id):
+            speaker.cancel(id: id)
+        case .voiceAssistRequest:
+            // iOS does not let an app start Siri; tell the HUD so it does not wait for a listening phone.
+            send(.voiceAssistResponse, VoiceAssistResponse(.notAvailable))
+            log("← HUD 要求語音助理（iPhone 不支援由 App 啟動 Siri）")
+        case .obdStatus(let o):
+            obdStatus = o
+            log("← OBD：\(o.isConnected ? "已連線" : "未連線")\(o.vin.map { " VIN \($0)" } ?? "")")
         case .fileTransferResponse(let r):
             onFileTransferResponse(r)
         case .fileTransferData(let d):
@@ -329,6 +357,28 @@ final class HUDController: ObservableObject {
     }
 
     // MARK: - Sending
+
+    // MARK: - Phone battery / OBD
+
+    private var lastBattery: (Int32, Bool)?
+
+    /// Phone battery icon in the HUD's status tray.
+    func sendBattery() {
+        guard isConnected else { return }
+        let dev = UIDevice.current
+        guard dev.batteryLevel >= 0 else { return }
+        let level = Int32((dev.batteryLevel * 100).rounded())
+        let charging = dev.batteryState == .charging || dev.batteryState == .full
+        if let last = lastBattery, last.0 == level, last.1 == charging { return }
+        lastBattery = (level, charging)
+        let status: PhoneBatteryStatus.Status = charging || level > 20 ? .ok : (level > 10 ? .low : .extremelyLow)
+        send(.phoneBatteryStatus, PhoneBatteryStatus(status: status, level: level, charging: charging))
+    }
+
+    func requestObdStatus() {
+        guard isConnected else { return }
+        send(.obdStatusRequest, EmptyMessage())
+    }
 
     // MARK: - HUD diagnostic logs
 

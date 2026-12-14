@@ -5,6 +5,12 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    static var appVersion: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(v)（\(b)）"
+    }
+
     @EnvironmentObject private var hud: HUDController
     @EnvironmentObject private var search: PlaceSearch
     @EnvironmentObject private var quickPlaces: QuickPlaces
@@ -26,6 +32,10 @@ struct SettingsView: View {
                     Toggle("抵達目的地後自動結束導航", isOn: Binding(get: { hud.autoStopOnArrival },
                                                          set: { hud.autoStopOnArrival = $0 }))
                     Button("同步 HUD 時間") { hud.syncClock() }.disabled(!hud.isConnected)
+                    if hud.isConnected {
+                        LabeledContent("OBD", value: hud.obdStatus.map { $0.isConnected ? "已連線" : "未連線" } ?? "—")
+                        if let vin = hud.obdStatus?.vin, !vin.isEmpty { LabeledContent("車身號碼 VIN", value: vin) }
+                    }
                 }
 
                 Section {
@@ -39,7 +49,7 @@ struct SettingsView: View {
                 } header: {
                     Text("HUD 電源")
                 } footer: {
-                    Text("HUD 原本靠 OBD 判斷熄火，有些車判斷不出來就不會關機。開啟後，手機偵測到你開車後下車走路，會通知 HUD 提早關機（和原本 Navdy App 相同的做法）。第一次使用 iOS 會詢問「動作與健身」權限，請允許。")
+                    Text("HUD 熄火後會自己出現關機倒數再關機。下車步行通知只在 HUD 沒連 OBD 時有作用（HUD 連著 OBD 時以 OBD 判斷熄火為準）。第一次使用 iOS 會詢問「動作與健身」權限，請允許。")
                 }
 
                 Section {
@@ -52,6 +62,12 @@ struct SettingsView: View {
                     }
                     Toggle("發動車子時自動開機", isOn: $hudPrefs.autoOn)
                     Toggle("精簡顯示", isOn: $hudPrefs.compactDisplay)
+                    Picker("儀表板中央", selection: $hudPrefs.tachometer) {
+                        Text("時速表").tag(false)
+                        Text("轉速表").tag(true)
+                    }
+                    Toggle("手勢控制（在 HUD 前揮手）", isOn: $hudPrefs.useGestures)
+                    Toggle("旋鈕低靈敏度", isOn: $hudPrefs.lowDialSensitivity)
                 } header: {
                     Text("HUD 顯示")
                 } footer: {
@@ -102,6 +118,8 @@ struct SettingsView: View {
                 } footer: {
                     Text("主畫面「目的地」上方的三個按鈕，也會同步到 HUD 的「最愛」選單，可以直接用 HUD 選。最近三筆搜尋會出現在 HUD 的建議目的地。改了地址後會重新查座標。")
                 }
+
+                VoiceSection(speaker: hud.speaker)
 
                 Section {
                     NavigationLink("通訊紀錄（\(hud.logLines.count)）") { LogView().environmentObject(hud) }
@@ -170,6 +188,12 @@ struct SettingsView: View {
                     Text("在 Google Cloud 把金鑰限制為「iOS 應用程式」時，要填這個 Bundle ID。" +
                          "用 Sideloadly 安裝時 Bundle ID 可能被改過，請以這裡顯示的為準。")
                 }
+                Section("關於") {
+                    LabeledContent("版本", value: Self.appVersion)
+                    if let info = hud.hudInfo {
+                        LabeledContent("HUD 韌體", value: info.clientVersion)
+                    }
+                }
             }
             .navigationTitle("設定")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -188,6 +212,7 @@ struct SettingsView: View {
             Toggle("固定桿測速照相提醒", isOn: $speedCams.enabled)
             Toggle("在 HUD 顯示", isOn: $speedCams.hudEnabled)
             Toggle("手機語音提示", isOn: $speedCams.voiceEnabled)
+            Toggle("未連接 HUD 時也提醒", isOn: $speedCams.alertsWithoutHUD)
             Picker("提醒距離", selection: $speedCams.warnDistance) {
                 Text("依車速自動").tag(0)
                 Text("300 公尺").tag(300)
@@ -204,7 +229,7 @@ struct SettingsView: View {
             Text("測速照相提醒")
         } footer: {
             Text("用 iPhone 的 GPS 判斷前方、同方向的固定式測速照相，提醒一次；接近時仍超速會再提醒一次。" +
-                 "單向取締的點只在該方向提醒。行車中 App 在背景持續定位，狀態列會出現藍色定位圖示。")
+                 "單向取締的點只在該方向提醒。連著 HUD 時 App 在背景持續定位（狀態列藍色定位圖示），HUD 斷線（熄火）就停止定位以省電，除非開啟「未連接 HUD 時也提醒」。")
         }
 
         Section {
@@ -258,6 +283,22 @@ struct LogView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("複製") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
             }
+        }
+    }
+}
+
+/// The HUD's spoken prompts (HUDSpeaker is its own ObservableObject, so it gets its own view to refresh).
+private struct VoiceSection: View {
+    @ObservedObject var speaker: HUDSpeaker
+    var body: some View {
+        Section {
+            Toggle("HUD 語音導航", isOn: $speaker.enabled)
+            Toggle("HUD 測速／超速語音", isOn: $speaker.speakWarnings)
+            Button("測試語音") { speaker.test() }
+        } header: {
+            Text("語音")
+        } footer: {
+            Text("HUD 沒有喇叭，轉彎、改道等語音由手機念出（可透過車上藍牙播放）。")
         }
     }
 }

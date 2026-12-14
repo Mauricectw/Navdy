@@ -27,6 +27,9 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Keys.enabled); applyRunningState() } }
     @Published var voiceEnabled: Bool { didSet { defaults.set(voiceEnabled, forKey: Keys.voice) } }
     @Published var hudEnabled: Bool { didSet { defaults.set(hudEnabled, forKey: Keys.hud) } }
+    /// Keep the GPS and alerts running while no HUD is connected. Off by default: the GPS stops when the
+    /// HUD disconnects (engine off) and restarts when it reconnects, so the phone does not drain all day.
+    @Published var alertsWithoutHUD: Bool { didSet { defaults.set(alertsWithoutHUD, forKey: Keys.withoutHUD); applyRunningState() } }
     /// 0 = automatic (10 m per km/h, 300–1000 m), otherwise a fixed distance in metres.
     @Published var warnDistance: Int { didSet { defaults.set(warnDistance, forKey: Keys.distance); configureAlerter() } }
     @Published var sourceURL: String { didSet { defaults.set(sourceURL, forKey: Keys.url) } }
@@ -48,11 +51,13 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     private let alerter = SpeedCamAlerter()
     private let speech = AVSpeechSynthesizer()
     private var hudLocationSub: AnyCancellable?
+    private var hudConnectionSub: AnyCancellable?
 
     private enum Keys {
         static let enabled = "speedcam.enabled"
         static let voice = "speedcam.voice"
         static let hud = "speedcam.hud"
+        static let withoutHUD = "speedcam.withoutHUD"
         static let distance = "speedcam.distance"
         static let url = "speedcam.url"
         static let date = "speedcam.date"
@@ -64,6 +69,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         enabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
         voiceEnabled = defaults.object(forKey: Keys.voice) as? Bool ?? true
         hudEnabled = defaults.object(forKey: Keys.hud) as? Bool ?? true
+        alertsWithoutHUD = defaults.object(forKey: Keys.withoutHUD) as? Bool ?? false
         warnDistance = defaults.object(forKey: Keys.distance) as? Int ?? 0
         let savedURL = defaults.string(forKey: Keys.url) ?? ""
         sourceURL = savedURL.isEmpty ? Self.defaultSourceURL : savedURL
@@ -81,6 +87,10 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
 
         // The same GPS also feeds the HUD while it has no fix of its own (navigation needs a position).
         hudLocationSub = hud.$needsPhoneLocation.removeDuplicates().dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyRunningState() }
+        hudConnectionSub = hud.$connection.map { c -> Bool in if case .connected = c { return true } else { return false } }
+            .removeDuplicates().dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.applyRunningState() }
 
@@ -195,7 +205,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     private var alertsActive: Bool { enabled && cameraCount > 0 }
 
     private func applyRunningState() {
-        let want = alertsActive || hud.needsPhoneLocation
+        let want = (alertsActive && (hud.isConnected || alertsWithoutHUD)) || hud.needsPhoneLocation
         let allowed = authorization == .authorizedWhenInUse || authorization == .authorizedAlways
         if want && authorization == .notDetermined {
             location.requestWhenInUseAuthorization()
@@ -215,7 +225,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
             running = false
             currentSpeedKmh = nil
             alerter.reset()
-            hud.note("停止定位")
+            hud.note(hud.isConnected ? "停止定位" : "HUD 已斷線，停止定位以省電")
         }
     }
 

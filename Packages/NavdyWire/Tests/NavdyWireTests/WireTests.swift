@@ -217,4 +217,17 @@ final class FramingTests: XCTestCase {
         XCTAssertEqual(d.dataBytes, Data("AB".utf8))
         XCTAssertTrue(d.lastChunk)
     }
+
+    func testSpeechBatteryAndPrefs() throws {
+        let data = Data(hexString: "1017da070f0a06e5b7a6e8bd8910011a01312001")
+        guard case .speech(let r) = try NavdyEvent.decode(data) else { return XCTFail("not speech") }
+        XCTAssertEqual(r.words, "左轉")
+        XCTAssertEqual(r.category, .turnByTurn)
+        XCTAssertEqual(r.id, "1")
+        XCTAssertTrue(r.sendStatus)
+        XCTAssertEqual(NavdyEvent.encode(.phoneBatteryStatus, PhoneBatteryStatus(status: .ok, level: 80, charging: true)).hex,
+                       "104d8a0b06080110501801")
+        XCTAssertEqual(NavdyEvent.encode(.dashboardPreferences, DashboardPreferences(middleGauge: .tachometer)).hex,
+                       "107d8a0e020802")
+    }
 }

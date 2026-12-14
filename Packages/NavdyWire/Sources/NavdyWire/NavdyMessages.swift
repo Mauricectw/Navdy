@@ -6,6 +6,17 @@ import Foundation
 /// NavdyEvent.MessageType. A payload of type T is carried in NavdyEvent field number T + 100.
 public enum MessageType: Int32 {
     case coordinate = 1
+    case speechRequest = 23
+    case voiceAssistRequest = 29
+    case voiceAssistResponse = 54
+    case inputPreferencesRequest = 75
+    case inputPreferencesUpdate = 76
+    case phoneBatteryStatus = 77
+    case obdStatusRequest = 80
+    case obdStatusResponse = 81
+    case cancelSpeechRequest = 109
+    case speechRequestStatus = 114
+    case dashboardPreferences = 125
     case navigationManeuverEvent = 8
     case navigationRouteRequest = 9
     case navigationRouteResponse = 10
@@ -680,6 +691,113 @@ public struct GlanceEvent: ProtoEncodable {
     }
 }
 
+// MARK: - Speech (the HUD's spoken turn-by-turn, reroute and warning prompts)
+//
+// The HUD has no speaker: it sends SpeechRequest and the phone speaks it (HereNavigationManager [CB-TTS]).
+
+public struct SpeechRequest: ProtoDecodable {
+    public enum Category: Int32 {
+        case turnByTurn = 1, reroute = 2, speedWarning = 3, gpsConnectivity = 4, messageReadOut = 5
+        case welcomeMessage = 6, notification = 7, cameraWarning = 8, driveBehavior = 9
+    }
+    public var words = ""
+    public var categoryRaw: Int32?
+    public var category: Category? { categoryRaw.flatMap(Category.init(rawValue:)) }
+    public var id: String?
+    public var sendStatus = false
+    public var language: String?
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) {
+            switch f.number {
+            case 1: words = f.value.string ?? ""
+            case 2: categoryRaw = f.value.int32
+            case 3: id = f.value.string
+            case 4: sendStatus = f.value.bool ?? false
+            case 5: language = f.value.string
+            default: break
+            }
+        }
+    }
+}
+
+public struct SpeechRequestStatus: ProtoEncodable {
+    public enum Status: Int32 { case starting = 1, stopped = 2 }
+    public var id: String?
+    public var status: Status
+    public init(id: String?, status: Status) { self.id = id; self.status = status }
+    public func encode(to w: inout ProtoWriter) {
+        w.string(1, id)
+        w.int32(2, status.rawValue)
+    }
+}
+
+/// navdy.AudioPkg.VoiceAssistResponse — answer to the dial long-press asking for Siri / voice search.
+public struct VoiceAssistResponse: ProtoEncodable {
+    public enum State: Int32 { case available = 0, notAvailable = 1, listening = 2, stopped = 3 }
+    public var state: State
+    public init(_ state: State) { self.state = state }
+    public func encode(to w: inout ProtoWriter) { w.int32(1, state.rawValue) }
+}
+
+// MARK: - Phone status / HUD look
+
+/// navdy.CallcontrolPkg.PhoneBatteryStatus — phone battery icon in the HUD's system tray.
+public struct PhoneBatteryStatus: ProtoEncodable {
+    public enum Status: Int32 { case ok = 1, low = 2, extremelyLow = 3 }
+    public var status: Status
+    public var level: Int32?
+    public var charging: Bool?
+    public init(status: Status, level: Int32?, charging: Bool?) { self.status = status; self.level = level; self.charging = charging }
+    public func encode(to w: inout ProtoWriter) {
+        w.int32(1, status.rawValue)
+        w.int32(2, level)
+        w.bool(3, charging)
+    }
+}
+
+/// navdy.PreferencesPkg.InputPreferences — hand-gesture control (IR camera) and dial sensitivity.
+public struct InputPreferences: ProtoEncodable {
+    public enum DialSensitivity: Int32 { case standard = 0, low = 1 }
+    public var serialNumber: Int64
+    public var useGestures: Bool?
+    public var dialSensitivity: DialSensitivity?
+    public init(serialNumber: Int64, useGestures: Bool? = nil, dialSensitivity: DialSensitivity? = nil) {
+        self.serialNumber = serialNumber; self.useGestures = useGestures; self.dialSensitivity = dialSensitivity
+    }
+    public func encode(to w: inout ProtoWriter) {
+        w.int64(1, serialNumber)
+        w.bool(2, useGestures)
+        w.int32(3, dialSensitivity?.rawValue)
+    }
+}
+
+/// navdy.PreferencesPkg.DashboardPreferences — what the dashboard's centre gauge shows (SmartDashView).
+public struct DashboardPreferences: ProtoEncodable {
+    public enum MiddleGauge: Int32 { case speedometer = 1, tachometer = 2 }
+    public var middleGauge: MiddleGauge
+    public init(middleGauge: MiddleGauge) { self.middleGauge = middleGauge }
+    public func encode(to w: inout ProtoWriter) { w.int32(1, middleGauge.rawValue) }
+}
+
+/// navdy.ObdPkg.ObdStatusResponse
+public struct ObdStatusResponse: ProtoDecodable {
+    public var statusRaw: Int32 = 0
+    public var isConnected = false
+    public var vin: String?
+    public var speed: Int32?
+    public init(serialized: Data) throws {
+        for f in try ProtoReader.fields(serialized) {
+            switch f.number {
+            case 1: statusRaw = f.value.int32 ?? 0
+            case 2: isConnected = f.value.bool ?? false
+            case 3: vin = f.value.string
+            case 4: speed = f.value.int32
+            default: break
+            }
+        }
+    }
+}
+
 // MARK: - File transfer (pulling the HUD's diagnostic log bundle)
 //
 // Phone sends FileTransferRequest{file_type = LOGS, supports_acks = true}. The HUD zips its logcat,
@@ -777,6 +895,10 @@ public enum HUDEvent {
     case tripUpdate(TripUpdate)
     case fileTransferResponse(FileTransferResponse)
     case fileTransferData(FileTransferData)
+    case speech(SpeechRequest)
+    case cancelSpeech(id: String?)
+    case voiceAssistRequest
+    case obdStatus(ObdStatusResponse)
     case other(type: Int32)
 }
 
@@ -807,11 +929,17 @@ public enum NavdyEvent {
         case .disconnectRequest: return .disconnectRequest
         case .transmitLocation: return .transmitLocation(try TransmitLocation(serialized: payload))
         case .driverProfilePreferencesRequest, .navigationPreferencesRequest,
-             .favoriteDestinationsRequest, .recommendedDestinationsRequest:
+             .favoriteDestinationsRequest, .recommendedDestinationsRequest, .inputPreferencesRequest:
             return .serialRequest(type: type, try SerialRequest(serialized: payload))
         case .tripUpdate: return .tripUpdate(try TripUpdate(serialized: payload))
         case .fileTransferResponse: return .fileTransferResponse(try FileTransferResponse(serialized: payload))
         case .fileTransferData: return .fileTransferData(try FileTransferData(serialized: payload))
+        case .speechRequest: return .speech(try SpeechRequest(serialized: payload))
+        case .cancelSpeechRequest:
+            let id = try ProtoReader.fields(payload).first(where: { $0.number == 1 })?.value.string
+            return .cancelSpeech(id: id)
+        case .voiceAssistRequest: return .voiceAssistRequest
+        case .obdStatusResponse: return .obdStatus(try ObdStatusResponse(serialized: payload))
         default: return .other(type: typeRaw)
         }
     }

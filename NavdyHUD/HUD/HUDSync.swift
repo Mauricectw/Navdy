@@ -30,6 +30,13 @@ final class HUDPreferences: ObservableObject {
     @Published var allowTunnels = true { didSet { navChanged() } }
     @Published var allowUnpavedRoads = true { didSet { navChanged() } }
 
+    // Input / dashboard
+    @Published var useGestures = true { didSet { inputChanged() } }
+    @Published var lowDialSensitivity = false { didSet { inputChanged() } }
+    @Published var tachometer = false { didSet { if !loading { d.set(tachometer, forKey: "hud.tachometer"); dashboardRevision += 1 } } }
+    @Published private(set) var dashboardRevision = 0
+
+    @Published private(set) var inputSerial: Int64
     @Published private(set) var driverSerial: Int64
     @Published private(set) var navSerial: Int64
 
@@ -39,6 +46,10 @@ final class HUDPreferences: ObservableObject {
     init() {
         driverSerial = (d.object(forKey: "hud.driverSerial") as? NSNumber)?.int64Value ?? 1
         navSerial = (d.object(forKey: "hud.navSerial") as? NSNumber)?.int64Value ?? 1
+        inputSerial = (d.object(forKey: "hud.inputSerial") as? NSNumber)?.int64Value ?? 1
+        useGestures = d.object(forKey: "hud.gestures") as? Bool ?? true
+        lowDialSensitivity = d.object(forKey: "hud.dialLow") as? Bool ?? false
+        tachometer = d.object(forKey: "hud.tachometer") as? Bool ?? false
         metric = d.object(forKey: "hud.metric") as? Bool ?? true
         language = Language(rawValue: d.string(forKey: "hud.language") ?? "") ?? .zhTW
         autoOn = d.object(forKey: "hud.autoOn") as? Bool ?? true
@@ -67,6 +78,21 @@ final class HUDPreferences: ObservableObject {
         driverSerial = Self.now()
         d.set(NSNumber(value: driverSerial), forKey: "hud.driverSerial")
     }
+
+    private func inputChanged() {
+        guard !loading else { return }
+        d.set(useGestures, forKey: "hud.gestures")
+        d.set(lowDialSensitivity, forKey: "hud.dialLow")
+        inputSerial = Self.now()
+        d.set(NSNumber(value: inputSerial), forKey: "hud.inputSerial")
+    }
+
+    var input: InputPreferences {
+        InputPreferences(serialNumber: inputSerial, useGestures: useGestures,
+                         dialSensitivity: lowDialSensitivity ? .low : .standard)
+    }
+
+    var dashboard: DashboardPreferences { DashboardPreferences(middleGauge: tachometer ? .tachometer : .speedometer) }
 
     private func navChanged() {
         guard !loading else { return }
@@ -128,10 +154,26 @@ final class HUDSync {
             .sink { [weak self] _ in self?.push(.driverProfilePreferencesRequest) }.store(in: &subs)
         prefs.$navSerial.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.push(.navigationPreferencesRequest) }.store(in: &subs)
+        prefs.$inputSerial.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.push(.inputPreferencesRequest) }.store(in: &subs)
+        prefs.$dashboardRevision.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pushDashboard() }.store(in: &subs)
+        // The HUD never asks for DashboardPreferences; send it whenever the link comes up.
+        hud.$connection.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] c in
+                if case .connected = c {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.pushDashboard() }
+                }
+            }.store(in: &subs)
         places.$places.dropFirst().debounce(for: .seconds(2), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.push(.favoriteDestinationsRequest) }.store(in: &subs)
         places.$recents.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.push(.recommendedDestinationsRequest) }.store(in: &subs)
+    }
+
+    private func pushDashboard() {
+        guard hud.isConnected else { return }
+        hud.sendMessage(.dashboardPreferences, prefs.dashboard)
     }
 
     private func push(_ type: MessageType) {
@@ -148,6 +190,9 @@ final class HUDSync {
         case .navigationPreferencesRequest:
             let p = prefs.navigation
             send(.navigationPreferencesUpdate, serial: p.serialNumber, hudSerial: hudSerial, p, name: "導航設定")
+        case .inputPreferencesRequest:
+            let p = prefs.input
+            send(.inputPreferencesUpdate, serial: p.serialNumber, hudSerial: hudSerial, p, name: "手勢／旋鈕設定")
         case .favoriteDestinationsRequest:
             Task { @MainActor in
                 let list = await favorites()
