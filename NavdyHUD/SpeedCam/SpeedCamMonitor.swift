@@ -29,6 +29,9 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
     @Published var hudEnabled: Bool { didSet { defaults.set(hudEnabled, forKey: Keys.hud) } }
     /// Keep the GPS and alerts running while no HUD is connected. Off by default: the GPS stops when the
     /// HUD disconnects (engine off) and restarts when it reconnects, so the phone does not drain all day.
+    /// On an alert, switch the HUD to the dashboard (speedometer in the centre) and back to the map once
+    /// the camera is behind.
+    @Published var switchToDashboard: Bool { didSet { defaults.set(switchToDashboard, forKey: Keys.switchDash) } }
     @Published var alertsWithoutHUD: Bool { didSet { defaults.set(alertsWithoutHUD, forKey: Keys.withoutHUD); applyRunningState() } }
     /// 0 = automatic (10 m per km/h, 300–1000 m), otherwise a fixed distance in metres.
     @Published var warnDistance: Int { didSet { defaults.set(warnDistance, forKey: Keys.distance); configureAlerter() } }
@@ -58,6 +61,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         static let voice = "speedcam.voice"
         static let hud = "speedcam.hud"
         static let withoutHUD = "speedcam.withoutHUD"
+        static let switchDash = "speedcam.switchDash"
         static let distance = "speedcam.distance"
         static let url = "speedcam.url"
         static let date = "speedcam.date"
@@ -70,6 +74,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         voiceEnabled = defaults.object(forKey: Keys.voice) as? Bool ?? true
         hudEnabled = defaults.object(forKey: Keys.hud) as? Bool ?? true
         alertsWithoutHUD = defaults.object(forKey: Keys.withoutHUD) as? Bool ?? false
+        switchToDashboard = defaults.object(forKey: Keys.switchDash) as? Bool ?? true
         warnDistance = defaults.object(forKey: Keys.distance) as? Int ?? 0
         let savedURL = defaults.string(forKey: Keys.url) ?? ""
         sourceURL = savedURL.isEmpty ? Self.defaultSourceURL : savedURL
@@ -225,6 +230,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
             running = false
             currentSpeedKmh = nil
             alerter.reset()
+            dashboardCamera = nil
             hud.note(hud.isConnected ? "停止定位" : "HUD 已斷線，停止定位以省電")
         }
     }
@@ -250,6 +256,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
                                   speed: loc.speed, course: loc.course, timestamp: loc.timestamp)
             currentSpeedKmh = loc.speed >= 0 ? fix.speedKmh : nil
             if let alert = alerter.update(fix) { deliver(alert) }
+            checkPassed(fix)
         }
     }
 
@@ -269,6 +276,57 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         hud.note("📷 \(title) \(subtitle)：\(message)")
         if hudEnabled { hud.showGlance(provider: Self.glanceProvider, title: title, subtitle: subtitle, message: message) }
         if voiceEnabled { speak(SpeedCamText.spoken(alert)) }
+        if switchToDashboard { showDashboard(for: alert.camera) }
+    }
+
+    // MARK: - Dashboard while passing a camera
+
+    /// Camera the HUD was switched to the dashboard for; nil when the HUD is on whatever the driver chose.
+    private var dashboardCamera: SpeedCamera?
+    private var dashboardSince = Date.distantPast
+    private var closest = Double.infinity
+
+    private func showDashboard(for camera: SpeedCamera) {
+        guard hud.isConnected else { return }
+        let first = dashboardCamera == nil
+        dashboardCamera = camera
+        dashboardSince = Date()
+        closest = .infinity
+        guard first else { return }
+        // The centre gauge may be set to the tachometer; show speed while passing the camera.
+        if defaults.bool(forKey: "hud.tachometer") {
+            hud.sendMessage(.dashboardPreferences, DashboardPreferences(middleGauge: .speedometer))
+        }
+        hud.show(.dashboard)
+        hud.note("測速照相：HUD 切到時速表")
+    }
+
+    /// Back to the map once the camera is behind us (passed, or we turned away from it).
+    private func checkPassed(_ fix: LocationFix) {
+        guard let cam = dashboardCamera else { return }
+        let d = Geo.distance(fix.latitude, fix.longitude, cam.latitude, cam.longitude)
+        closest = min(closest, d)
+        var passed = false
+        if fix.course >= 0, fix.speedKmh >= 10 {
+            let toCam = Geo.bearing(fix.latitude, fix.longitude, cam.latitude, cam.longitude)
+            // Camera more than 100° off our heading and we have been within 150 m of it, or it is clearly behind.
+            if Geo.angleDiff(fix.course, toCam) > 100, closest < 150 || d > 60 { passed = true }
+        }
+        if closest < 1500, d > closest + 400 { passed = true }            // drove away without reaching it
+        if Date().timeIntervalSince(dashboardSince) > 240 { passed = true }  // stopped / jammed: give up after 4 min
+        guard passed else { return }
+        restoreMap()
+    }
+
+    private func restoreMap() {
+        guard dashboardCamera != nil else { return }
+        dashboardCamera = nil
+        guard hud.isConnected else { return }
+        hud.show(.hybridMap)
+        if defaults.bool(forKey: "hud.tachometer") {
+            hud.sendMessage(.dashboardPreferences, DashboardPreferences(middleGauge: .tachometer))
+        }
+        hud.note("已通過測速照相：HUD 切回地圖")
     }
 
     /// Sends a sample alert to check the HUD card and the voice.

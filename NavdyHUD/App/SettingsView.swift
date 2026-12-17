@@ -212,6 +212,7 @@ struct SettingsView: View {
             Toggle("固定桿測速照相提醒", isOn: $speedCams.enabled)
             Toggle("在 HUD 顯示", isOn: $speedCams.hudEnabled)
             Toggle("手機語音提示", isOn: $speedCams.voiceEnabled)
+            Toggle("提醒時 HUD 切到時速表，通過後切回地圖", isOn: $speedCams.switchToDashboard)
             Toggle("未連接 HUD 時也提醒", isOn: $speedCams.alertsWithoutHUD)
             Picker("提醒距離", selection: $speedCams.warnDistance) {
                 Text("依車速自動").tag(0)
