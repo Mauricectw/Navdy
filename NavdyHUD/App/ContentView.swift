@@ -18,10 +18,10 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                searchSection
                 connectionSection
                 navigationSection
                 speedCamSection
-                searchSection
             }
             .navigationTitle("Navdy HUD")
             .toolbar {
