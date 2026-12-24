@@ -231,6 +231,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
             currentSpeedKmh = nil
             alerter.reset()
             dashboardCamera = nil
+            onCameraDashboard = false
             hud.note(hud.isConnected ? "停止定位" : "HUD 已斷線，停止定位以省電")
         }
     }
@@ -274,15 +275,22 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         lastAlert = "\(title)　\(subtitle)\n\(message)"
         lastAlertTime = Date()
         hud.note("📷 \(title) \(subtitle)：\(message)")
-        if hudEnabled { hud.showGlance(provider: Self.glanceProvider, title: title, subtitle: subtitle, message: message) }
+        // A glance card and a screen switch at the same moment wedge the HUD's screen changes (its
+        // notification animation and Main.updateScreen collide; every later screen change is queued until
+        // the HUD reboots — seen on 12/24). So when switching to the speedometer, the switch is the alert.
+        let switching = switchToDashboard && hud.isConnected
+        if hudEnabled && !switching {
+            hud.showGlance(provider: Self.glanceProvider, title: title, subtitle: subtitle, message: message)
+        }
         if voiceEnabled { speak(SpeedCamText.spoken(alert)) }
-        if switchToDashboard { showDashboard(for: alert.camera) }
+        if switching { showDashboard(for: alert.camera) }
     }
 
     // MARK: - Dashboard while passing a camera
 
     /// Camera the HUD was switched to the dashboard for; nil when the HUD is on whatever the driver chose.
     private var dashboardCamera: SpeedCamera?
+    @Published private(set) var onCameraDashboard = false
     private var dashboardSince = Date.distantPast
     private var closest = Double.infinity
 
@@ -290,6 +298,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         guard hud.isConnected else { return }
         let first = dashboardCamera == nil
         dashboardCamera = camera
+        onCameraDashboard = true
         dashboardSince = Date()
         closest = .infinity
         guard first else { return }
@@ -318,9 +327,21 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         restoreMap()
     }
 
+    /// Stop the current spoken alert and turn speed-camera voice on/off (main-screen button).
+    func toggleVoice() {
+        voiceEnabled.toggle()
+        if !voiceEnabled { speech.stopSpeaking(at: .immediate) }
+    }
+
+    var onDashboardForCamera: Bool { dashboardCamera != nil }
+
+    /// Back to the map right now (main-screen button).
+    func backToMap() { restoreMap() }
+
     private func restoreMap() {
         guard dashboardCamera != nil else { return }
         dashboardCamera = nil
+        onCameraDashboard = false
         guard hud.isConnected else { return }
         hud.show(.hybridMap)
         if defaults.bool(forKey: "hud.tachometer") {

@@ -112,6 +112,19 @@ struct ContentView: View {
                     LabeledContent("GPS 車速", value: "\(Int(v.rounded())) km/h")
                 }
             }
+            if speedCams.enabled && speedCams.cameraCount > 0 {
+                Button {
+                    speedCams.toggleVoice()
+                } label: {
+                    Label(speedCams.voiceEnabled ? "測速語音播報：開（按一下關閉）" : "測速語音播報：關（按一下開啟）",
+                          systemImage: speedCams.voiceEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                }
+                if speedCams.onCameraDashboard {
+                    Button { speedCams.backToMap() } label: {
+                        Label("HUD 回到地圖", systemImage: "map")
+                    }
+                }
+            }
             if let a = speedCams.lastAlert {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a).font(.footnote)
