@@ -451,21 +451,6 @@ final class HUDController: ObservableObject {
         }
     }
 
-    // MARK: - HUD snapshot (diagnostics)
-
-    /// One click (so the HUD logs `updateScreen … animRunning[…]`), then a burst of clicks: five or more
-    /// quick clicks make the HUD dump its logcat + screenshot to /maps/snapshot (readable over USB as F:\snapshot).
-    func diagnosticSnapshot() {
-        guard isConnected else { return }
-        log("→ 診斷：單擊一次，3 秒後連按 6 下讓 HUD 存快照")
-        send(.dialSimulationEvent, DialSimulationEvent(.click))
-        for i in 0..<6 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(i) * 0.12) { [weak self] in
-                self?.send(.dialSimulationEvent, DialSimulationEvent(.click))
-            }
-        }
-    }
-
     // MARK: - Power
 
     /// Ask the HUD to power down now (driver walked away / manual).
@@ -477,8 +462,18 @@ final class HUDController: ObservableObject {
 
     // MARK: - Virtual dial
 
+    private var recentClicks: [Date] = []
+
+    /// Dial input. The HUD runs simulated keys on a 3-thread queue that its update checker clogs while it has no
+    /// network (OTAUpdateService.retry), so keys can arrive minutes late, all at once. Five or more clicks then
+    /// open the HUD's "Take Snapshot" menu, so never let more than four clicks pile up.
     func dial(_ action: DialSimulationEvent.Action) {
         guard isConnected else { return }
+        if action == .click {
+            recentClicks.removeAll { Date().timeIntervalSince($0) > 5 }
+            guard recentClicks.count < 4 else { return }
+            recentClicks.append(Date())
+        }
         send(.dialSimulationEvent, DialSimulationEvent(action))
         log("→ 旋鈕：\(action)")
     }

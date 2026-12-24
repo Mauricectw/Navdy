@@ -33,15 +33,13 @@ struct DialView: View {
                     dial
                     HStack(spacing: 12) {
                         stepButton("chevron.left", "左轉") { turn(.leftTurn) }
-                        actionButton("三擊", "地圖／儀表") { clicks(3) }
-                        actionButton("四擊", "亮度") { clicks(4) }
                         stepButton("chevron.right", "右轉") { turn(.rightTurn) }
                     }
                     shortcuts
                     }
                     .disabled(!hud.isConnected)
                     .opacity(hud.isConnected ? 1 : 0.4)
-                    Text("轉動外圈＝旋鈕左右轉（選單移動、地圖縮放）；點中間＝按下；按住中間＝長按（語音／地點搜尋）。")
+                    Text("轉動外圈＝旋鈕左右轉（選單移動、地圖縮放）；點中間＝按下；按住中間＝長按（語音／地點搜尋）。\n下方按鈕會立即生效。旋鈕的轉動和按下在 HUD 開機一段時間後會延遲（HUD 韌體的問題），沒反應時請不要連按。")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .padding(.horizontal)
                 }
@@ -147,17 +145,6 @@ struct DialView: View {
         .buttonStyle(.borderedProminent)
     }
 
-    private func actionButton(_ title: String, _ subtitle: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Text(title).font(.subheadline.bold())
-                Text(subtitle).font(.caption2)
-            }
-            .frame(maxWidth: .infinity, minHeight: 52)
-        }
-        .buttonStyle(.bordered)
-    }
-
     // MARK: Actions
 
     private func turn(_ a: DialSimulationEvent.Action) {
@@ -173,13 +160,5 @@ struct DialView: View {
     private func longClick() {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         hud.dial(.longClick)
-    }
-
-    /// Several clicks in quick succession, as the HUD counts them (3 = map/dash, 4 = brightness).
-    private func clicks(_ n: Int) {
-        thump.impactOccurred()
-        for i in 0..<n {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.15) { hud.dial(.click) }
-        }
     }
 }

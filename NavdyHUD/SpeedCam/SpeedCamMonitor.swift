@@ -61,7 +61,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         static let voice = "speedcam.voice"
         static let hud = "speedcam.hud"
         static let withoutHUD = "speedcam.withoutHUD"
-        static let switchDash = "speedcam.switchDash"
+        static let switchDash = "speedcam.alertStyle.dashboard"   // new key in 0.4.4: card is the default again
         static let distance = "speedcam.distance"
         static let url = "speedcam.url"
         static let date = "speedcam.date"
@@ -74,7 +74,7 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         voiceEnabled = defaults.object(forKey: Keys.voice) as? Bool ?? true
         hudEnabled = defaults.object(forKey: Keys.hud) as? Bool ?? true
         alertsWithoutHUD = defaults.object(forKey: Keys.withoutHUD) as? Bool ?? false
-        switchToDashboard = defaults.object(forKey: Keys.switchDash) as? Bool ?? true
+        switchToDashboard = defaults.object(forKey: Keys.switchDash) as? Bool ?? false
         warnDistance = defaults.object(forKey: Keys.distance) as? Int ?? 0
         let savedURL = defaults.string(forKey: Keys.url) ?? ""
         sourceURL = savedURL.isEmpty ? Self.defaultSourceURL : savedURL
@@ -275,9 +275,10 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         lastAlert = "\(title)　\(subtitle)\n\(message)"
         lastAlertTime = Date()
         hud.note("📷 \(title) \(subtitle)：\(message)")
-        // A glance card and a screen switch at the same moment wedge the HUD's screen changes (its
-        // notification animation and Main.updateScreen collide; every later screen change is queued until
-        // the HUD reboots — seen on 12/24). So when switching to the speedometer, the switch is the alert.
+        // Card (default): shown beside the map. The HUD itself dismisses it on a right swipe in front of the
+        // display (NotificationView.onGesture) or after 25 s, so the map never has to be restored.
+        // Speedometer: the dashboard has no gesture handler and the HUD never reports gestures to the phone,
+        // so only the app can go back to the map. Never send both at once.
         let switching = switchToDashboard && hud.isConnected
         if hudEnabled && !switching {
             hud.showGlance(provider: Self.glanceProvider, title: title, subtitle: subtitle, message: message)
@@ -344,6 +345,11 @@ final class SpeedCamMonitor: NSObject, ObservableObject, CLLocationManagerDelega
         onCameraDashboard = false
         guard hud.isConnected else { return }
         hud.show(.hybridMap)
+        // Repeat once: a menu or notification on the HUD can take over between the two.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.dashboardCamera == nil else { return }
+            self.hud.show(.hybridMap)
+        }
         if defaults.bool(forKey: "hud.tachometer") {
             hud.sendMessage(.dashboardPreferences, DashboardPreferences(middleGauge: .tachometer))
         }

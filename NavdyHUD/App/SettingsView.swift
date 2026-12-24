@@ -124,8 +124,6 @@ struct SettingsView: View {
                 Section {
                     NavigationLink("通訊紀錄（\(hud.logLines.count)）") { LogView().environmentObject(hud) }
                     Button("複製全部紀錄") { UIPasteboard.general.string = hud.logLines.joined(separator: "\n") }
-                    Button("HUD 診斷快照") { hud.diagnosticSnapshot() }
-                        .disabled(!hud.isConnected)
                     Button("取得 HUD 系統紀錄") { hud.requestHudLogs() }
                         .disabled(!hud.isConnected)
                     if let status = hud.hudLogStatus {
@@ -212,7 +210,10 @@ struct SettingsView: View {
             Toggle("固定桿測速照相提醒", isOn: $speedCams.enabled)
             Toggle("在 HUD 顯示", isOn: $speedCams.hudEnabled)
             Toggle("手機語音提示", isOn: $speedCams.voiceEnabled)
-            Toggle("提醒時 HUD 切到時速表，通過後切回地圖", isOn: $speedCams.switchToDashboard)
+            Picker("HUD 提醒方式", selection: $speedCams.switchToDashboard) {
+                Text("通知卡片（可揮手關閉）").tag(false)
+                Text("切到時速表").tag(true)
+            }
             Toggle("未連接 HUD 時也提醒", isOn: $speedCams.alertsWithoutHUD)
             Picker("提醒距離", selection: $speedCams.warnDistance) {
                 Text("依車速自動").tag(0)
@@ -229,7 +230,9 @@ struct SettingsView: View {
         } header: {
             Text("測速照相提醒")
         } footer: {
-            Text("用 iPhone 的 GPS 判斷前方、同方向的固定式測速照相，提醒一次；接近時仍超速會再提醒一次。" +
+            Text("通知卡片：地圖留在畫面上，在 HUD 前向右揮手即可關閉，約 25 秒後也會自動消失。" +
+                 "切到時速表：通過後由 App 切回地圖，HUD 的時速表畫面不支援揮手。\n" +
+                 "用 iPhone 的 GPS 判斷前方、同方向的固定式測速照相，提醒一次；接近時仍超速會再提醒一次。" +
                  "單向取締的點只在該方向提醒。連著 HUD 時 App 在背景持續定位（狀態列藍色定位圖示），HUD 斷線（熄火）就停止定位以省電，除非開啟「未連接 HUD 時也提醒」。")
         }
 
